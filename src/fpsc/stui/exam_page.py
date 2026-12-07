@@ -124,8 +124,8 @@ def _render_generator() -> None:
     st.radio("Difficulty", ["Mixed", "Easy", "Medium", "Hard"], horizontal=True, key="q_difficulty")
 
     count_col, duration_col = st.columns(2)
-    count_col.number_input("Questions", min_value=1, max_value=200, step=1, value=100, key="q_count")
-    duration_col.number_input("Duration in minutes", min_value=1, max_value=300, step=1, value=100, key="q_duration")
+    count_col.number_input("Questions", min_value=1, max_value=200, step=1, key="q_count")
+    duration_col.number_input("Duration in minutes", min_value=1, max_value=300, step=1, key="q_duration")
 
     st.checkbox(
         "Include AI-generated questions that are not evidence-verified",

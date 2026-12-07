@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import streamlit as st
 
 from fpsc import config, db
@@ -31,11 +33,29 @@ h2, h3 { letter-spacing: -0.01em; }
 """
 
 
+def _quarantine_db() -> None:
+    """Move a corrupt database aside (never delete it) so a fresh one can be built."""
+    path = config.data_path("db_path")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    for suffix in ("", "-wal", "-shm"):
+        source = path.with_name(path.name + suffix)
+        if source.exists():
+            source.rename(path.parent / f"{path.name}.corrupt-{stamp}{suffix}")
+
+
 def _bootstrap_db() -> None:
     if st.session_state.get("db_ready"):
         return
     conn = open_db()
     try:
+        try:
+            healthy = conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        except Exception:  # noqa: BLE001 - unreadable database counts as corrupt
+            healthy = False
+        if not healthy:
+            conn.close()
+            _quarantine_db()
+            conn = open_db()
         db.init_db(conn)
         db.sync_topics(conn)
         topic_map = config.topic_map()

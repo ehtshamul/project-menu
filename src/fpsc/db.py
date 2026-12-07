@@ -169,6 +169,13 @@ def now_iso() -> str:
 def connect(db_path: Path | None = None) -> sqlite3.Connection:
     path = db_path or config.data_path("db_path")
     path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        # A stray WAL/SHM pair without its database makes SQLite replay an
+        # unrelated log into the fresh file, which corrupts it. Drop them.
+        for suffix in ("-wal", "-shm"):
+            stale = path.with_name(path.name + suffix)
+            if stale.exists():
+                stale.unlink()
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
