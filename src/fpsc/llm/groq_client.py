@@ -75,10 +75,24 @@ class GroqClient:
         return self.model
 
     # -- chat ---------------------------------------------------------------
+    def _model_chain(self, starting: str) -> list[str]:
+        """The starting model, then every other chat model in preference order."""
+        try:
+            available = self.list_models()
+        except LLMError:
+            return [starting]
+        chain = [starting]
+        for hint in PREFERRED_MODEL_HINTS:
+            if hint in available and hint not in chain:
+                chain.append(hint)
+        for model in available:
+            if model not in chain and not any(h in model.lower() for h in NON_CHAT_HINTS):
+                chain.append(model)
+        return chain
+
     def _create(self, messages: list[dict], model: str, temperature: float,
                 max_tokens: int | None, json_mode: bool) -> str:
         kwargs: dict[str, Any] = {
-            "model": model,
             "messages": messages,
             "temperature": temperature,
         }
@@ -91,9 +105,17 @@ class GroqClient:
         retries = int(llm.get("max_retries", 4))
         delay = 2.0
         last_error: Exception | None = None
-        for attempt in range(retries + 1):
+        current = model
+        chain: list[str] | None = None
+        attempts = 0
+        max_attempts = retries + 1
+        while attempts < max_attempts:
+            attempts += 1
             try:
-                response = self.client().chat.completions.create(**kwargs)
+                response = self.client().chat.completions.create(model=current, **kwargs)
+                if current != model:
+                    # Keep using the model that worked for the rest of the session.
+                    self.model = current
                 return response.choices[0].message.content or ""
             except Exception as exc:  # noqa: BLE001 - classify below
                 last_error = exc
@@ -102,11 +124,17 @@ class GroqClient:
                     "RateLimitError", "APITimeoutError", "APIConnectionError",
                     "InternalServerError", "APIStatusError",
                 }
-                if not retryable or attempt == retries:
-                    break
                 status = getattr(exc, "status_code", None)
-                if status == 400:
+                if not retryable or status == 400 or attempts == max_attempts:
                     break
+                if "tokens per day" in str(exc):
+                    # This model's daily budget is spent: switch to the next one.
+                    chain = chain or self._model_chain(current)
+                    index = chain.index(current) if current in chain else -1
+                    if index + 1 < len(chain):
+                        current = chain[index + 1]
+                        max_attempts += 1
+                        continue
                 retry_after = None
                 response = getattr(exc, "response", None)
                 if response is not None:
