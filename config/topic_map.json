@@ -1,0 +1,415 @@
+{
+  "version": 1,
+  "images_dir": "D:\\FPSC\\Images-by-Topic",
+  "generated_at": "2026-12-07T00:21:40",
+  "confirmed": true,
+  "mappings": [
+    {
+      "folder": "book1/Classification - theory and practice (Dewey Decimal Classification, Library of Congress Classification)",
+      "files": 26,
+      "size_bytes": 15566579,
+      "topics": [
+        "classification"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book1/Collection development - selection, acquisition, weeding and stock verification",
+      "files": 32,
+      "size_bytes": 19953893,
+      "topics": [
+        "collection-development"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book1/Introduction to Library and Information Science",
+      "files": 26,
+      "size_bytes": 15071316,
+      "topics": [
+        "intro-lis"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book1/Library automation, integrated library management systems and information storage and retrieval",
+      "files": 38,
+      "size_bytes": 24179120,
+      "topics": [
+        "automation-retrieval"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book1/Library rules, policies, user discipline and management of library premises",
+      "files": 52,
+      "size_bytes": 32771690,
+      "topics": [
+        "library-rules"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book1/Management of serial publications",
+      "files": 31,
+      "size_bytes": 19833182,
+      "topics": [
+        "serials"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book1/Preservation and conservation of library material, public records and rare material",
+      "files": 50,
+      "size_bytes": 32450544,
+      "topics": [
+        "preservation"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book1/Reference and information services, including medical and health information sources and online databases",
+      "files": 36,
+      "size_bytes": 23369475,
+      "topics": [
+        "reference-services"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book2/Basic IT knowledge",
+      "files": 106,
+      "size_bytes": 42665114,
+      "topics": [
+        "basic-it"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book2/Cataloguing - theory and practice (AACR2, RDA, MARC 21, subject headings)",
+      "files": 78,
+      "size_bytes": 44678237,
+      "topics": [
+        "cataloguing"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book2/Circulation control - lending, reservation, overdue management and user records",
+      "files": 164,
+      "size_bytes": 97716387,
+      "topics": [
+        "circulation-control"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book2/Classification - theory and practice (Dewey Decimal Classification, Library of Congress Classification)",
+      "files": 26,
+      "size_bytes": 15712314,
+      "topics": [
+        "classification"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book2/Collection development - selection, acquisition, weeding and stock verification",
+      "files": 6,
+      "size_bytes": 3467878,
+      "topics": [
+        "collection-development"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book2/Digital libraries and online medical information resources",
+      "files": 65,
+      "size_bytes": 36699381,
+      "topics": [
+        "digital-libraries"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book2/Introduction to Library and Information Science",
+      "files": 77,
+      "size_bytes": 45882840,
+      "topics": [
+        "intro-lis"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book2/Library automation, integrated library management systems and information storage and retrieval",
+      "files": 55,
+      "size_bytes": 34481538,
+      "topics": [
+        "automation-retrieval"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book2/Library rules, policies, user discipline and management of library premises",
+      "files": 22,
+      "size_bytes": 10408389,
+      "topics": [
+        "library-rules"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book2/Management of serial publications",
+      "files": 15,
+      "size_bytes": 9561705,
+      "topics": [
+        "serials"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book2/Preservation and conservation of library material, public records and rare material",
+      "files": 16,
+      "size_bytes": 8026890,
+      "topics": [
+        "preservation"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book2/Reference and information services, including medical and health information sources and online databases",
+      "files": 16,
+      "size_bytes": 8973860,
+      "topics": [
+        "reference-services"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book3/Basic IT knowledge",
+      "files": 26,
+      "size_bytes": 78854640,
+      "topics": [
+        "basic-it"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book3/Cataloguing - theory and practice (AACR2, RDA, MARC 21, subject headings)",
+      "files": 85,
+      "size_bytes": 260651989,
+      "topics": [
+        "cataloguing"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book3/Circulation control - lending, reservation, overdue management and user records",
+      "files": 62,
+      "size_bytes": 193541036,
+      "topics": [
+        "circulation-control"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book3/Classification - theory and practice (Dewey Decimal Classification, Library of Congress Classification)",
+      "files": 79,
+      "size_bytes": 235011512,
+      "topics": [
+        "classification"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book3/Collection development - selection, acquisition, weeding and stock verification",
+      "files": 55,
+      "size_bytes": 168193849,
+      "topics": [
+        "collection-development"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book3/Digital libraries and online medical information resources",
+      "files": 43,
+      "size_bytes": 133933201,
+      "topics": [
+        "digital-libraries"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book3/Introduction to Library and Information Science",
+      "files": 250,
+      "size_bytes": 760441373,
+      "topics": [
+        "intro-lis"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book3/Library automation, integrated library management systems and information storage and retrieval",
+      "files": 69,
+      "size_bytes": 211877410,
+      "topics": [
+        "automation-retrieval"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book3/Library rules, policies, user discipline and management of library premises",
+      "files": 13,
+      "size_bytes": 39602621,
+      "topics": [
+        "library-rules"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book3/Management of serial publications",
+      "files": 84,
+      "size_bytes": 252602133,
+      "topics": [
+        "serials"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book3/Preservation and conservation of library material, public records and rare material",
+      "files": 50,
+      "size_bytes": 148294815,
+      "topics": [
+        "preservation"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book3/Reference and information services, including medical and health information sources and online databases",
+      "files": 138,
+      "size_bytes": 415671751,
+      "topics": [
+        "reference-services"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book4/Cataloguing - theory and practice (AACR2, RDA, MARC 21, subject headings)",
+      "files": 4,
+      "size_bytes": 6623784,
+      "topics": [
+        "cataloguing"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book4/Classification - theory and practice (Dewey Decimal Classification, Library of Congress Classification)",
+      "files": 1,
+      "size_bytes": 1604816,
+      "topics": [
+        "classification"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book4/Collection development - selection, acquisition, weeding and stock verification",
+      "files": 2,
+      "size_bytes": 2977506,
+      "topics": [
+        "collection-development"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book4/Digital libraries and online medical information resources",
+      "files": 2,
+      "size_bytes": 3180036,
+      "topics": [
+        "digital-libraries"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book4/Introduction to Library and Information Science",
+      "files": 25,
+      "size_bytes": 36955110,
+      "topics": [
+        "intro-lis"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book4/Library automation, integrated library management systems and information storage and retrieval",
+      "files": 2,
+      "size_bytes": 3063675,
+      "topics": [
+        "automation-retrieval"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book4/Library rules, policies, user discipline and management of library premises",
+      "files": 1,
+      "size_bytes": 1456445,
+      "topics": [
+        "library-rules"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book4/Management of serial publications",
+      "files": 3,
+      "size_bytes": 4364893,
+      "topics": [
+        "serials"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book4/Preservation and conservation of library material, public records and rare material",
+      "files": 2,
+      "size_bytes": 3214110,
+      "topics": [
+        "preservation"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "book4/Reference and information services, including medical and health information sources and online databases",
+      "files": 5,
+      "size_bytes": 6739811,
+      "topics": [
+        "reference-services"
+      ],
+      "section": "professional"
+    },
+    {
+      "folder": "english/Grammar Usage",
+      "files": 601,
+      "size_bytes": 578232706,
+      "topics": [
+        "grammar-usage"
+      ],
+      "section": "english"
+    },
+    {
+      "folder": "english/Sentence Structuring",
+      "files": 351,
+      "size_bytes": 369217894,
+      "topics": [
+        "sentence-structuring"
+      ],
+      "section": "english"
+    },
+    {
+      "folder": "english/Vocabulary",
+      "files": 84,
+      "size_bytes": 95182054,
+      "topics": [
+        "vocabulary"
+      ],
+      "section": "english"
+    }
+  ],
+  "unassigned": [],
+  "note": "Proposed automatically from folder names. Confirm or edit before ingestion; editable later from the UI."
+}

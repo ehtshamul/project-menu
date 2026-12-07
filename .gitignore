@@ -1,0 +1,15 @@
+# Environment and secrets
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local data (rebuildable or private)
+data/
+*.log
+
+# OS noise
+Thumbs.db
+desktop.ini
+.DS_Store

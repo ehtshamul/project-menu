@@ -1,0 +1,17 @@
+# Pinned for this PC (Windows, Python 3.13).
+# Note: sentence-transformers/fastembed cannot run here due to the Application
+# Control policy; embeddings use ChromaDB's built-in ONNX MiniLM instead.
+gradio==6.33.0
+groq==1.7.0
+pydantic==2.14.4
+python-dotenv==1.2.4
+PyYAML==6.0.4
+Pillow==13.0.0
+opencv-python-headless==5.1.0.95
+pytesseract==0.3.13
+PyMuPDF==2.2
+pandas==3.1.2
+numpy==2.5.5
+chromadb==1.5.9
+reportlab==5.1.3
+pytest==9.2.0

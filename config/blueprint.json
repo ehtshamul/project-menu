@@ -1,0 +1,53 @@
+{
+  "note": "Practice blueprint only. No official FPSC topic weights or marking scheme are known; these are configurable practice defaults.",
+  "total_marks": 100,
+  "marks_per_question": 1,
+  "sections": {
+    "english": {
+      "marks": 20,
+      "default_questions": 20,
+      "area_distribution": {
+        "vocabulary": 7,
+        "grammar-usage": 7,
+        "sentence-structuring": 6
+      },
+      "rotate_area_distribution": true,
+      "rotation_note": "Each paper rotates which area receives the extra question so no area dominates every paper."
+    },
+    "professional": {
+      "marks": 80,
+      "default_questions": 80,
+      "category_weighting": "near-even",
+      "base_per_category": 6,
+      "remainder_rotation": true,
+      "categories": {
+        "intro-lis": 1,
+        "classification": 1,
+        "cataloguing": 1,
+        "collection-development": 1,
+        "circulation-control": 1,
+        "reference-services": 1,
+        "automation-retrieval": 1,
+        "serials": 1,
+        "preservation": 1,
+        "write-off": 1,
+        "library-rules": 1,
+        "digital-libraries": 1,
+        "basic-it": 1
+      },
+      "weighting_note": "Weights above are relative multipliers on the near-even base; all 1 means equal spread."
+    }
+  },
+  "difficulty_mix": {
+    "Easy": { "easy": 0.8, "medium": 0.2, "hard": 0.0 },
+    "Medium": { "easy": 0.2, "medium": 0.6, "hard": 0.2 },
+    "Hard": { "easy": 0.05, "medium": 0.35, "hard": 0.6 },
+    "Mixed": { "easy": 0.3, "medium": 0.5, "hard": 0.2 }
+  },
+  "duration_minutes": 100,
+  "negative_marking": {
+    "enabled": false,
+    "note": "Off by default. Enable only with a verified marking rule."
+  },
+  "max_recent_usage_window": 3
+}

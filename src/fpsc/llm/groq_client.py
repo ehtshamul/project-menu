@@ -1,0 +1,139 @@
+"""Groq API client: live model discovery, retries, JSON parsing."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Any
+
+from fpsc import config
+
+DEFAULT_TIMEOUT = 60
+MAX_BACKOFF = 60
+
+# Preference order by capability; every name is validated against the live list.
+PREFERRED_MODEL_HINTS = (
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
+    "allam-2-7b",
+    "llama-3.3-70b-versatile",
+    "llama-3.1-8b-instant",
+)
+NON_CHAT_HINTS = ("whisper", "tts", "guard", "embed", "orpheus")
+
+
+class LLMError(RuntimeError):
+    """User-facing LLM failure (missing key, bad JSON, exhausted retries)."""
+
+
+class GroqClient:
+    def __init__(self, api_key: str | None = None, model: str | None = None) -> None:
+        self.api_key = (api_key or config.groq_api_key()).strip()
+        self.model = model
+        self._client = None
+
+    # -- connection ---------------------------------------------------------
+    def client(self):
+        if self._client is None:
+            if not self.api_key:
+                raise LLMError("GROQ_API_KEY is not set. Add it to .env and restart the app.")
+            from groq import Groq
+
+            self._client = Groq(api_key=self.api_key, timeout=DEFAULT_TIMEOUT)
+        return self._client
+
+    def list_models(self) -> list[str]:
+        try:
+            data = self.client().models.list()
+        except Exception as exc:  # noqa: BLE001 - surface a friendly message
+            raise LLMError(f"Could not list Groq models: {exc}") from exc
+        return sorted(m.id for m in data.data)
+
+    def resolve_model(self) -> str:
+        if self.model:
+            return self.model
+        configured = (config.settings().get("llm") or {}).get("model")
+        if configured:
+            self.model = str(configured)
+            return self.model
+        available = self.list_models()
+        for hint in PREFERRED_MODEL_HINTS:
+            if hint in available:
+                self.model = hint
+                return hint
+        chat_models = [m for m in available if not any(h in m.lower() for h in NON_CHAT_HINTS)]
+        if not chat_models:
+            raise LLMError("No chat-capable Groq model is available for this key.")
+        self.model = chat_models[0]
+        return self.model
+
+    # -- chat ---------------------------------------------------------------
+    def _create(self, messages: list[dict], model: str, temperature: float,
+                max_tokens: int | None, json_mode: bool) -> str:
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+        }
+        if max_tokens:
+            kwargs["max_tokens"] = max_tokens
+        if json_mode:
+            kwargs["response_format"] = {"type": "json_object"}
+
+        llm = config.settings().get("llm") or {}
+        retries = int(llm.get("max_retries", 4))
+        delay = 2.0
+        last_error: Exception | None = None
+        for attempt in range(retries + 1):
+            try:
+                response = self.client().chat.completions.create(**kwargs)
+                return response.choices[0].message.content or ""
+            except Exception as exc:  # noqa: BLE001 - classify below
+                last_error = exc
+                name = type(exc).__name__
+                retryable = name in {
+                    "RateLimitError", "APITimeoutError", "APIConnectionError",
+                    "InternalServerError", "APIStatusError",
+                }
+                if not retryable or attempt == retries:
+                    break
+                status = getattr(exc, "status_code", None)
+                if status == 400:
+                    break
+                retry_after = None
+                response = getattr(exc, "response", None)
+                if response is not None:
+                    retry_after = response.headers.get("retry-after")
+                if not retry_after:
+                    match = re.search(r"try again in ([\d.]+)\s*s", str(exc), re.IGNORECASE)
+                    if match:
+                        retry_after = match.group(1)
+                wait = min(float(retry_after) + 1, MAX_BACKOFF) if retry_after else delay
+                time.sleep(wait)
+                delay = min(delay * 2, MAX_BACKOFF)
+        raise LLMError(f"Groq request failed after retries: {last_error}")
+
+    @staticmethod
+    def parse_json(text: str) -> dict:
+        cleaned = text.strip()
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.MULTILINE)
+        try:
+            data = json.loads(cleaned)
+        except json.JSONDecodeError as exc:
+            raise LLMError(f"Groq returned malformed JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise LLMError("Groq returned JSON that is not an object.")
+        return data
+
+    def complete_json(self, system: str, user: str, *, temperature: float | None = None,
+                      max_tokens: int | None = None, model: str | None = None) -> dict:
+        llm = config.settings().get("llm") or {}
+        temp = float(temperature if temperature is not None else llm.get("temperature", 0.4))
+        chosen = model or self.resolve_model()
+        text = self._create(
+            [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            model=chosen, temperature=temp, max_tokens=max_tokens, json_mode=True,
+        )
+        return self.parse_json(text)

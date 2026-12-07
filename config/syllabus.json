@@ -1,0 +1,292 @@
+{
+  "exam": {
+    "name": "FPSC Library Assistant",
+    "total_marks": 100,
+    "parts": [
+      { "id": "part-1", "name": "Part I: English", "marks": 20 },
+      { "id": "part-2", "name": "Part II: Professional Test", "marks": 80 }
+    ],
+    "note": "Authoritative practice syllabus. Practice questions are not official FPSC past papers."
+  },
+  "sections": [
+    {
+      "id": "english",
+      "name": "English",
+      "part": "Part I",
+      "marks": 20,
+      "areas": [
+        {
+          "id": "vocabulary",
+          "name": "Vocabulary",
+          "subtopics": [
+            "synonyms",
+            "antonyms",
+            "word meanings",
+            "appropriate word selection",
+            "vocabulary in context",
+            "commonly confused words",
+            "appropriate usage of words",
+            "relevant competitive-examination vocabulary"
+          ]
+        },
+        {
+          "id": "grammar-usage",
+          "name": "Grammar Usage",
+          "subtopics": [
+            "parts of speech",
+            "tenses",
+            "articles",
+            "prepositions",
+            "conjunctions",
+            "subject-verb agreement",
+            "pronouns",
+            "adjectives and adverbs",
+            "active and passive voice",
+            "direct and indirect speech",
+            "conditional sentences",
+            "common grammatical errors",
+            "correct grammatical usage"
+          ]
+        },
+        {
+          "id": "sentence-structuring",
+          "name": "Sentence Structuring",
+          "subtopics": [
+            "sentence correction",
+            "sentence completion",
+            "sentence arrangement",
+            "correct word order",
+            "sentence improvement",
+            "identification of incorrect sentence structures",
+            "appropriate sentence construction"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "professional",
+      "name": "Professional Test",
+      "part": "Part II",
+      "marks": 80,
+      "categories": [
+        {
+          "id": "intro-lis",
+          "name": "Introduction to Library and Information Science",
+          "subtopics": [
+            "basic concepts",
+            "purpose and functions of libraries",
+            "types of libraries",
+            "library objectives and services",
+            "fundamental terminology",
+            "role of libraries in education, research and information management"
+          ]
+        },
+        {
+          "id": "classification",
+          "name": "Classification: Theory and Practice",
+          "subtopics": [
+            "fundamentals of library classification",
+            "principles of classification",
+            "terminology",
+            "Dewey Decimal Classification (DDC)",
+            "DDC main classes and divisions",
+            "notation and number building",
+            "classification exercises",
+            "Library of Congress Classification (LCC)",
+            "LCC schedules and classes",
+            "practical classification problems",
+            "differences between DDC and LCC"
+          ]
+        },
+        {
+          "id": "cataloguing",
+          "name": "Cataloguing: Theory and Practice",
+          "subtopics": [
+            "principles of cataloguing",
+            "descriptive cataloguing",
+            "AACR2",
+            "Resource Description and Access (RDA)",
+            "MARC 21",
+            "MARC fields and indicators",
+            "bibliographic records",
+            "main entries and added entries",
+            "subject headings",
+            "authority control",
+            "practical cataloguing exercises",
+            "differences between AACR2 and RDA"
+          ]
+        },
+        {
+          "id": "collection-development",
+          "name": "Collection Development",
+          "subtopics": [
+            "collection development policies",
+            "selection of library materials",
+            "acquisition procedures",
+            "ordering and receiving materials",
+            "book procurement",
+            "weeding",
+            "stock verification",
+            "evaluation of library collections"
+          ]
+        },
+        {
+          "id": "circulation-control",
+          "name": "Circulation Control",
+          "subtopics": [
+            "lending procedures",
+            "borrowing rules",
+            "reservations and renewals",
+            "overdue management",
+            "fines and related policies",
+            "membership and user records",
+            "issue and return procedures",
+            "circulation systems"
+          ]
+        },
+        {
+          "id": "reference-services",
+          "name": "Reference and Information Services",
+          "subtopics": [
+            "reference services",
+            "ready reference",
+            "long-range reference",
+            "information services",
+            "reference sources",
+            "dictionaries and encyclopedias",
+            "bibliographies and directories",
+            "medical and health information sources",
+            "online information resources",
+            "online databases",
+            "information searching and retrieval",
+            "user assistance and information literacy"
+          ]
+        },
+        {
+          "id": "automation-retrieval",
+          "name": "Library Automation and Information Retrieval",
+          "subtopics": [
+            "library automation",
+            "Integrated Library Management Systems (ILMS)",
+            "library databases",
+            "automated cataloguing",
+            "automated circulation",
+            "OPAC",
+            "database management",
+            "information storage",
+            "information retrieval",
+            "search strategies",
+            "indexing and searching",
+            "library technology and systems"
+          ]
+        },
+        {
+          "id": "serials",
+          "name": "Management of Serial Publications",
+          "subtopics": [
+            "introduction to serials",
+            "periodicals and journals",
+            "newspapers and magazines",
+            "ISSN",
+            "subscription management",
+            "acquisition of serials",
+            "renewal procedures",
+            "serial control",
+            "check-in procedures",
+            "missing issues and claiming",
+            "binding and preservation of serials"
+          ]
+        },
+        {
+          "id": "preservation",
+          "name": "Preservation and Conservation",
+          "subtopics": [
+            "preservation principles",
+            "conservation procedures",
+            "protection of library materials",
+            "environmental preservation",
+            "handling and storage",
+            "rare book preservation",
+            "public records preservation",
+            "preventive conservation",
+            "deterioration of library materials",
+            "protection from physical and biological damage"
+          ]
+        },
+        {
+          "id": "write-off",
+          "name": "Rules and Procedures for Write-Off of Library Losses",
+          "subtopics": [
+            "library loss management",
+            "missing and damaged materials",
+            "loss investigation",
+            "write-off procedures",
+            "relevant administrative rules",
+            "documentation and approval procedures",
+            "financial and inventory record management"
+          ],
+          "evidence_rule": "Questions on specific government rules, financial limits, approval authorities and administrative procedures must be supported by an applicable official regulation or verified institutional policy. If no authoritative source is found, do not generate the question."
+        },
+        {
+          "id": "library-rules",
+          "name": "Library Rules, Policies and Premises Management",
+          "subtopics": [
+            "library rules and regulations",
+            "policies",
+            "user discipline",
+            "membership policies",
+            "user responsibilities",
+            "management of library premises",
+            "space management",
+            "facilities management",
+            "safety and security",
+            "appropriate use of library resources"
+          ]
+        },
+        {
+          "id": "digital-libraries",
+          "name": "Digital Libraries and Online Medical Information Resources",
+          "subtopics": [
+            "digital library concepts",
+            "digital collections",
+            "electronic resources",
+            "institutional repositories",
+            "digital preservation",
+            "online medical information resources",
+            "medical and health databases",
+            "electronic journals",
+            "information access and retrieval",
+            "relevant medical information platforms"
+          ],
+          "evidence_rule": "Use reliable, authoritative sources for medical databases and resources."
+        },
+        {
+          "id": "basic-it",
+          "name": "Basic IT Knowledge",
+          "subtopics": [
+            "computer fundamentals",
+            "hardware and software",
+            "operating systems",
+            "Microsoft Office",
+            "word processing",
+            "spreadsheets",
+            "presentations",
+            "internet fundamentals",
+            "web browsers",
+            "email",
+            "computer networks",
+            "database fundamentals",
+            "cybersecurity basics",
+            "IT applications in libraries"
+          ]
+        }
+      ]
+    }
+  ],
+  "excluded_subjects": [
+    "Pakistan Affairs",
+    "Islamic Studies",
+    "Current Affairs",
+    "General Knowledge"
+  ]
+}

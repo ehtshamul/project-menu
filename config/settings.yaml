@@ -1,0 +1,57 @@
+# FPSC Library Assistant - local settings
+# Secrets belong in .env, never here.
+
+app:
+  name: "FPSC Library Assistant"
+  host: "127.0.0.1"
+  port: 7860
+  share: false
+
+paths:
+  data_dir: "data"
+  db_path: "data/fpsc.db"
+  vector_store_dir: "data/vector_store"
+  ocr_cache_dir: "data/ocr_cache"
+  exports_dir: "data/exports"
+  backups_dir: "data/backups"
+  images_dir_env: "IMAGES_DIR"
+
+llm:
+  provider: "groq"
+  # Model is resolved from the live Groq model list at startup; never hardcode a retiring model.
+  model: null
+  temperature: 0.4
+  max_retries: 4
+  timeout_seconds: 60
+  generation_batch_size: 5
+
+embeddings:
+  # Application Control policy blocks transformers/regex DLLs on this PC.
+  # ChromaDB's built-in ONNX MiniLM embedding works (onnxruntime + tokenizers).
+  provider: "chromadb-onnx"
+  model: "all-MiniLM-L6-v2"
+  dimensions: 384
+
+rag:
+  chunk_size: 1200
+  chunk_overlap: 150
+  top_k: 6
+  min_ocr_confidence: 60
+  allow_unassigned_fallback: false
+
+ocr:
+  language: "eng"
+  workers: 4
+  dpi: 300
+  settings_version: 1
+  flag_confidence_below: 60
+  flag_min_chars: 80
+
+exam:
+  marks_per_question: 1
+  duration_minutes: 100
+  autosave: true
+
+privacy:
+  send_book_excerpts_to_api: true
+  note: "Book-page excerpts used as context are sent to the Groq API; search keywords go to the search provider. Everything else stays on this PC."
