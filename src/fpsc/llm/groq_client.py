@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from typing import Any
@@ -54,6 +55,10 @@ class GroqClient:
     def resolve_model(self) -> str:
         if self.model:
             return self.model
+        override = os.environ.get("GROQ_MODEL", "").strip()
+        if override:
+            self.model = override
+            return override
         configured = (config.settings().get("llm") or {}).get("model")
         if configured:
             self.model = str(configured)

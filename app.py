@@ -14,7 +14,7 @@ if str(SRC) not in sys.path:
 import streamlit as st  # noqa: E402
 
 # Map Streamlit secrets onto the environment variables the backend already reads.
-for _key in ("GROQ_API_KEY", "SEARCH_PROVIDER", "SEARCH_API_KEY", "IMAGES_DIR", "TESSERACT_CMD"):
+for _key in ("GROQ_API_KEY", "GROQ_MODEL", "SEARCH_PROVIDER", "SEARCH_API_KEY", "IMAGES_DIR", "TESSERACT_CMD"):
     if os.environ.get(_key):
         continue
     try:
