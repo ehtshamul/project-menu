@@ -68,6 +68,8 @@ def _generation_worker(mode, difficulty, count, duration, statuses, use_web, top
                     detail = " Shortage: " + ", ".join(
                         f"{topic} ({missing})" for topic, missing in sorted(result.shortages.items())
                     )
+                if result.errors:
+                    detail += " Details: " + " | ".join(result.errors[:3])
                 raise RuntimeError((result.message or "Could not build an exam.") + detail)
             exam_session.start_exam(conn, result.exam_id)
             return result.exam_id

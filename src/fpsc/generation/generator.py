@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
@@ -129,6 +129,7 @@ class GenerationProgress:
     failed: int = 0
     verified: int = 0
     remaining: int = 0
+    errors: list[str] = field(default_factory=list)
 
 
 def _retrieve_evidence(topic, difficulty: str, k: int = 6,
@@ -193,8 +194,10 @@ def fill_shortages(
                 )
             except Exception as exc:  # noqa: BLE001 - keep going on one failed batch
                 result.failed += 1
+                message = f"{topic.name} / {quota.difficulty}: {exc}"
+                result.errors.append(message)
                 if progress:
-                    progress(f"{topic.name} / {quota.difficulty}: {exc}")
+                    progress(message)
                 break
             for mcq in questions:
                 saved = save_question(
@@ -213,8 +216,10 @@ def fill_shortages(
                             outcome = verify_and_store(conn, client, saved, mcq, topic.name, evidence)
                             result.verified += int(outcome.verdict == "Verified")
                         except Exception as exc:  # noqa: BLE001 - keep the question for review
+                            message = f"{topic.name} / {quota.difficulty}: verification failed: {exc}"
+                            result.errors.append(message)
                             if progress:
-                                progress(f"{topic.name} / {quota.difficulty}: verification failed: {exc}")
+                                progress(message)
                 else:
                     result.duplicates += 1
             if progress:

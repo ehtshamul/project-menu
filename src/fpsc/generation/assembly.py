@@ -17,6 +17,7 @@ class AssemblyResult:
     shortages: dict[str, int] = field(default_factory=dict)  # topic name -> missing
     generated: int = 0
     message: str = ""
+    errors: list[str] = field(default_factory=list)
 
 
 def _recent_exam_ids(conn, window: int) -> list[str]:
@@ -111,12 +112,14 @@ def assemble_exam(
         professional_topics=professional_topics or None,
     )
     generated = 0
+    errors: list[str] = []
     if client is not None and generate_if_missing:
         progress_state = generator.fill_shortages(
             conn, client, quotas, statuses=statuses, use_web=use_web,
             folders=folders, progress=progress
         )
         generated = progress_state.generated
+        errors = progress_state.errors
 
     selected, shortages = select_for_quotas(
         conn, quotas, statuses=statuses, reuse_window=reuse_window, rng=rng
@@ -125,6 +128,7 @@ def assemble_exam(
         return AssemblyResult(
             shortages=shortages, generated=generated,
             message="No questions are available for this configuration.",
+            errors=errors,
         )
     exam_id = session.create_exam(
         conn, selected, mode=mode, difficulty=difficulty,
