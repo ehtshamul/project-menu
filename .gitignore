@@ -1,15 +1,22 @@
-# Environment and secrets
+@'
+# Environment variables and secrets
 .env
+.env.*
+!.env.example
+
+# Python virtual environment
 .venv/
 __pycache__/
 *.py[cod]
+
+# Python cache
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
-# Local data (rebuildable or private)
-data/
+# Local logs and databases
 *.log
-
-# OS noise
-Thumbs.db
-desktop.ini
-.DS_Store
+*.db
+*.sqlite
+*.sqlite3
+'@ | Add-Content .gitignore
