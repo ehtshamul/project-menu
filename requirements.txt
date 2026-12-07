@@ -2,6 +2,7 @@
 # Note: sentence-transformers/fastembed cannot run here due to the Application
 # Control policy; embeddings use ChromaDB's built-in ONNX MiniLM instead.
 gradio==6.33.0
+streamlit==1.68.0
 groq==1.7.0
 pydantic==2.14.4
 python-dotenv==1.2.4

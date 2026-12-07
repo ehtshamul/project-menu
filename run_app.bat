@@ -7,5 +7,5 @@ if not exist ".venv\Scripts\python.exe" (
   exit /b 1
 )
 set PYTHONPATH=%~dp0src
-".venv\Scripts\python.exe" app.py
+".venv\Scripts\python.exe" -m streamlit run app.py
 pause

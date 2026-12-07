@@ -1,34 +1,35 @@
-"""Launch the FPSC Library Assistant locally."""
+"""Launch the FPSC Library Assistant (Streamlit entry point)."""
 
 from __future__ import annotations
 
-import gradio as gr
+import os
+import sys
+from pathlib import Path
 
-from fpsc import config, db
-from fpsc.ui.app import build_app
-from fpsc.ui.theme import CUSTOM_CSS, THEME
+ROOT = Path(__file__).resolve().parent
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
+import streamlit as st  # noqa: E402
 
-def main() -> None:
-    conn = db.connect()
-    db.init_db(conn)
-    db.sync_topics(conn)
-    topic_map = config.topic_map()
-    if topic_map:
-        db.import_topic_map(conn, topic_map)
-    conn.close()
+# Map Streamlit secrets onto the environment variables the backend already reads.
+for _key in ("GROQ_API_KEY", "SEARCH_PROVIDER", "SEARCH_API_KEY", "IMAGES_DIR", "TESSERACT_CMD"):
+    if os.environ.get(_key):
+        continue
+    try:
+        _value = st.secrets.get(_key)
+    except Exception:  # noqa: BLE001 - no secrets configured
+        _value = None
+    if _value:
+        os.environ[_key] = str(_value)
 
-    demo = build_app()
-    app_settings = config.settings()["app"]
-    demo.launch(
-        server_name=app_settings.get("host", "127.0.0.1"),
-        server_port=int(app_settings.get("port", 7860)),
-        share=False,
-        inbrowser=True,
-        theme=THEME,
-        css=CUSTOM_CSS,
-    )
+# On Streamlit Cloud the scans ship with the repository; point at them when unset.
+if not os.environ.get("IMAGES_DIR"):
+    _images = ROOT / "Images-by-Topic"
+    if _images.is_dir():
+        os.environ["IMAGES_DIR"] = str(_images)
 
+from fpsc.stui.app import main  # noqa: E402
 
-if __name__ == "__main__":
-    main()
+main()
