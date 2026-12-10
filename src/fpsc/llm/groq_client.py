@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import time
@@ -12,6 +13,8 @@ from fpsc import config
 
 DEFAULT_TIMEOUT = 60
 MAX_BACKOFF = 60
+
+log = logging.getLogger(__name__)
 
 # Preference order by capability; every name is validated against the live list.
 PREFERRED_MODEL_HINTS = (
@@ -23,6 +26,9 @@ PREFERRED_MODEL_HINTS = (
     "llama-3.1-8b-instant",
 )
 NON_CHAT_HINTS = ("whisper", "tts", "guard", "embed", "orpheus")
+
+# Independent verification prefers a different model than the generator.
+VERIFIER_MODEL_HINTS = ("qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b")
 
 
 class LLMError(RuntimeError):
@@ -74,6 +80,23 @@ class GroqClient:
         self.model = chat_models[0]
         return self.model
 
+    def resolve_verifier_model(self, generator_model: str = "") -> str:
+        """Pick a verifier model, preferring one different from the generator."""
+        configured = (config.settings().get("llm") or {}).get("verifier_model")
+        if configured:
+            return str(configured)
+        available = [
+            m for m in self.list_models()
+            if not any(hint in m.lower() for hint in NON_CHAT_HINTS)
+        ]
+        for hint in VERIFIER_MODEL_HINTS:
+            if hint in available and hint != generator_model:
+                return hint
+        for candidate in available:
+            if candidate != generator_model:
+                return candidate
+        return generator_model or (available[0] if available else "")
+
     # -- chat ---------------------------------------------------------------
     def _model_chain(self, starting: str) -> list[str]:
         """The starting model, then every other chat model in preference order."""
@@ -92,6 +115,11 @@ class GroqClient:
 
     def _create(self, messages: list[dict], model: str, temperature: float,
                 max_tokens: int | None, json_mode: bool) -> str:
+        llm = config.settings().get("llm") or {}
+        ceiling = int(llm.get("max_output_tokens", 4096))
+        if max_tokens and max_tokens > ceiling:
+            log.warning("Clamping max_tokens %s -> %s (model output limit)", max_tokens, ceiling)
+            max_tokens = ceiling
         kwargs: dict[str, Any] = {
             "messages": messages,
             "temperature": temperature,
@@ -101,7 +129,6 @@ class GroqClient:
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
 
-        llm = config.settings().get("llm") or {}
         retries = int(llm.get("max_retries", 4))
         delay = 2.0
         last_error: Exception | None = None

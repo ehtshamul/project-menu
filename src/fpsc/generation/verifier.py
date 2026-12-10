@@ -20,7 +20,7 @@ def verify_question(
         question=mcq.question, options=mcq.options, topic_name=topic_name,
         evidence=evidence,
     )
-    data = client.complete_json(system, user, max_tokens=1800)
+    data = client.complete_json(system, user, max_tokens=900)
     try:
         result = VerificationResult.model_validate(data)
     except Exception:  # noqa: BLE001 - malformed verifier output
@@ -37,6 +37,10 @@ def verify_question(
     if not (result.agrees_with_key and result.evidence_supported and result.alternatives_unsupported):
         if result.verdict == "Verified":
             result.verdict = "Needs Review"
+    # A Verified question must cite the passage that supports it.
+    if evidence and result.verdict == "Verified" and not result.evidence_quote.strip():
+        result.verdict = "Needs Review"
+        result.notes = (result.notes + " No evidence quote was provided.").strip()
     return result
 
 

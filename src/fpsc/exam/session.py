@@ -69,10 +69,11 @@ def exam_row(conn, exam_id: str):
 
 def remaining_seconds(conn, exam_id: str) -> int:
     row = exam_row(conn, exam_id)
-    if not row or row["status"] != "in_progress":
+    if not row or row["status"] not in ("ready", "in_progress"):
         return 0
     started = _parse(row["started_at"])
-    if not started:
+    if not started or row["status"] == "ready":
+        # The clock has not started yet: show the full duration.
         return int(row["duration_minutes"] or 0) * 60
     elapsed = (_now() - started).total_seconds()
     return max(0, int((row["duration_minutes"] or 0) * 60 - elapsed))
@@ -80,8 +81,14 @@ def remaining_seconds(conn, exam_id: str) -> int:
 
 def save_answer(conn, exam_id: str, question_id: str, selected: str | None) -> bool:
     row = exam_row(conn, exam_id)
-    if not row or row["status"] != "in_progress":
+    if not row or row["status"] not in ("ready", "in_progress"):
         return False
+    if row["status"] == "ready":
+        # The timer starts with the first answer, not when the test is opened.
+        conn.execute(
+            "UPDATE mock_exams SET status='in_progress', started_at=? WHERE id=?",
+            (db.now_iso(), exam_id),
+        )
     conn.execute(
         "INSERT INTO user_answers(exam_id, question_id, selected_answer, answered_at) "
         "VALUES(?,?,?,?) ON CONFLICT(exam_id, question_id) DO UPDATE SET "
@@ -144,9 +151,31 @@ def nav_status(conn, exam_id: str) -> list[dict]:
 
 def latest_in_progress(conn) -> str | None:
     row = conn.execute(
-        "SELECT id FROM mock_exams WHERE status='in_progress' ORDER BY created_at DESC LIMIT 1"
+        "SELECT id FROM mock_exams WHERE status IN ('ready','in_progress') "
+        "ORDER BY created_at DESC LIMIT 1"
     ).fetchone()
     return row["id"] if row else None
+
+
+def unfinished_exams(conn) -> list[dict]:
+    """Every test the user started or generated but did not submit."""
+    rows = conn.execute(
+        "SELECT e.id, e.mode, e.status, e.created_at, e.started_at, e.total_marks, "
+        "(SELECT COUNT(*) FROM exam_questions eq WHERE eq.exam_id=e.id) AS total, "
+        "(SELECT COUNT(*) FROM user_answers ua WHERE ua.exam_id=e.id "
+        " AND ua.selected_answer IS NOT NULL) AS answered "
+        "FROM mock_exams e WHERE e.status IN ('ready','in_progress') "
+        "ORDER BY e.created_at DESC"
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def abandon_exam(conn, exam_id: str) -> None:
+    conn.execute(
+        "UPDATE mock_exams SET status='abandoned' WHERE id=? AND status IN ('ready','in_progress')",
+        (exam_id,),
+    )
+    conn.commit()
 
 
 def submit_exam(conn, exam_id: str):

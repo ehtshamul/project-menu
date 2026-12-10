@@ -16,6 +16,7 @@ class AssemblyResult:
     exam_id: str | None = None
     shortages: dict[str, int] = field(default_factory=dict)  # topic name -> missing
     generated: int = 0
+    dropped_similar: int = 0
     message: str = ""
     errors: list[str] = field(default_factory=list)
 
@@ -27,7 +28,11 @@ def _recent_exam_ids(conn, window: int) -> list[str]:
     return [row["exam_id"] for row in rows]
 
 
-def _excluded_ids(conn, window: int) -> set[str]:
+def _excluded_ids(conn, window: int | None) -> set[str]:
+    """Question ids already used. window=None excludes every previously used question."""
+    if window is None:
+        rows = conn.execute("SELECT DISTINCT question_id FROM question_usage").fetchall()
+        return {row["question_id"] for row in rows}
     exams = _recent_exam_ids(conn, window)
     if not exams:
         return set()
@@ -39,12 +44,43 @@ def _excluded_ids(conn, window: int) -> set[str]:
     return {row["question_id"] for row in rows}
 
 
+def _balanced_take(pool: list[dict], count: int, folder_tally: dict[str, int]) -> list[dict]:
+    """Round-robin across source folders so no single book dominates a paper."""
+    groups: dict[str, list[dict]] = {}
+    for item in pool:
+        groups.setdefault(item.get("source_folder") or "unknown", []).append(item)
+    taken: list[dict] = []
+    while len(taken) < count and groups:
+        folder = min(groups, key=lambda key: (folder_tally.get(key, 0), key))
+        taken.append(groups[folder].pop(0))
+        folder_tally[folder] = folder_tally.get(folder, 0) + 1
+        if not groups[folder]:
+            del groups[folder]
+    return taken
+
+
+def _drop_similar(selected: list[dict], threshold: float = 0.85) -> tuple[list[dict], int]:
+    """Remove near-duplicate questions from a single paper."""
+    from fpsc.generation.dedupe import jaccard, token_set
+
+    kept: list[dict] = []
+    dropped = 0
+    for item in selected:
+        tokens = token_set(item.get("question", ""))
+        if any(jaccard(tokens, token_set(other.get("question", ""))) >= threshold for other in kept):
+            dropped += 1
+            continue
+        kept.append(item)
+    return kept, dropped
+
+
 def select_for_quotas(
     conn,
     quotas: list[Quota],
     *,
     statuses: tuple[str, ...] = ("Verified",),
-    reuse_window: int = 3,
+    reuse_window: int | None = None,
+    allow_reuse: bool = False,
     rng: random.Random | None = None,
 ) -> tuple[list[dict], dict[str, int]]:
     rng = rng or random.Random()
@@ -53,18 +89,27 @@ def select_for_quotas(
     selected: list[dict] = []
     shortages: dict[str, int] = {}
     used: set[str] = set()
+    folder_tally: dict[str, int] = {}
 
     for quota in quotas:
         rows = conn.execute(
-            f"SELECT id, correct_answer, options_json FROM questions "
+            f"SELECT id, correct_answer, options_json, question, source_folder FROM questions "
             f"WHERE verification_status IN ({placeholders}) AND topic_id=? AND difficulty=? "
             f"ORDER BY usage_count ASC, COALESCE(last_used_at,'') ASC, RANDOM()",
             (*statuses, quota.topic_id, quota.difficulty),
         ).fetchall()
-        fresh = [dict(r) for r in rows if r["id"] not in excluded and r["id"] not in used]
-        stale = [dict(r) for r in rows if r["id"] not in used and r["id"] not in {f["id"] for f in fresh}]
-        pool = fresh + stale
-        take = pool[: quota.count]
+        fresh = [
+            dict(row) for row in rows
+            if row["id"] not in excluded and row["id"] not in used
+        ]
+        stale: list[dict] = []
+        if allow_reuse:
+            fresh_ids = {item["id"] for item in fresh}
+            stale = [
+                dict(row) for row in rows
+                if row["id"] not in used and row["id"] not in fresh_ids
+            ]
+        take = _balanced_take(fresh + stale, quota.count, folder_tally)
         selected.extend(take)
         used.update(item["id"] for item in take)
         if len(take) < quota.count:
@@ -73,6 +118,7 @@ def select_for_quotas(
             shortages[label] = shortages.get(label, 0) + (quota.count - len(take))
 
     rng.shuffle(selected)
+    selected, dropped = _drop_similar(selected)
     return selected, shortages
 
 
@@ -102,7 +148,8 @@ def assemble_exam(
     use_web: bool = False,
     professional_topics: list[str] | None = None,
     folders: list[str] | None = None,
-    reuse_window: int = 3,
+    reuse_window: int | None = None,
+    allow_reuse: bool = False,
     progress=None,
     rng: random.Random | None = None,
 ) -> AssemblyResult:
@@ -116,18 +163,19 @@ def assemble_exam(
     if client is not None and generate_if_missing:
         progress_state = generator.fill_shortages(
             conn, client, quotas, statuses=statuses, use_web=use_web,
-            folders=folders, progress=progress
+            folders=folders, progress=progress,
         )
         generated = progress_state.generated
         errors = progress_state.errors
 
     selected, shortages = select_for_quotas(
-        conn, quotas, statuses=statuses, reuse_window=reuse_window, rng=rng
+        conn, quotas, statuses=statuses, reuse_window=reuse_window,
+        allow_reuse=allow_reuse, rng=rng,
     )
     if not selected:
         return AssemblyResult(
             shortages=shortages, generated=generated,
-            message="No questions are available for this configuration.",
+            message="No fresh questions are available for this configuration.",
             errors=errors,
         )
     exam_id = session.create_exam(
@@ -140,5 +188,6 @@ def assemble_exam(
     if shortages:
         message += f" Short of the full blueprint in {len(shortages)} topic(s)."
     return AssemblyResult(
-        exam_id=exam_id, shortages=shortages, generated=generated, message=message
+        exam_id=exam_id, shortages=shortages, generated=generated,
+        message=message, errors=errors,
     )

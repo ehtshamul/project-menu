@@ -76,6 +76,8 @@ CREATE TABLE IF NOT EXISTS questions (
   explanation TEXT NOT NULL,
   source_type TEXT NOT NULL,
   source_reference TEXT,
+  source_folder TEXT,
+  source_book TEXT,
   verification_status TEXT NOT NULL DEFAULT 'Needs Review',
   verification_json TEXT,
   content_hash TEXT UNIQUE,
@@ -147,6 +149,26 @@ CREATE TABLE IF NOT EXISTS ai_feedback (
   PRIMARY KEY (exam_id, question_id)
 );
 
+CREATE TABLE IF NOT EXISTS exam_templates (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  difficulty TEXT,
+  duration_minutes INTEGER,
+  total_marks INTEGER,
+  marks_per_question INTEGER NOT NULL DEFAULT 1,
+  config_json TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS exam_template_questions (
+  template_id TEXT REFERENCES exam_templates(id) ON DELETE CASCADE,
+  question_id TEXT REFERENCES questions(id),
+  order_index INTEGER NOT NULL,
+  option_order_json TEXT NOT NULL,
+  PRIMARY KEY (template_id, question_id)
+);
+
 CREATE TABLE IF NOT EXISTS topic_map (
   folder TEXT PRIMARY KEY,
   topics_json TEXT NOT NULL,
@@ -199,6 +221,22 @@ def _migrate(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(document_pages)")}
     if "file_mtime" not in columns:
         conn.execute("ALTER TABLE document_pages ADD COLUMN file_mtime REAL")
+
+    question_columns = {row["name"] for row in conn.execute("PRAGMA table_info(questions)")}
+    if "source_folder" not in question_columns:
+        conn.execute("ALTER TABLE questions ADD COLUMN source_folder TEXT")
+        conn.execute("ALTER TABLE questions ADD COLUMN source_book TEXT")
+        from fpsc.sources import parse_source_reference
+
+        for row in conn.execute(
+            "SELECT id, source_reference FROM questions WHERE source_reference IS NOT NULL"
+        ).fetchall():
+            folder, book = parse_source_reference(row["source_reference"])
+            conn.execute(
+                "UPDATE questions SET source_folder=?, source_book=? WHERE id=?",
+                (folder, book, row["id"]),
+            )
+    conn.commit()
 
 
 def get_meta(conn: sqlite3.Connection, key: str, default: str | None = None) -> str | None:

@@ -14,7 +14,7 @@ from fpsc.generation.dedupe import content_hash, normalized_question_hash
 from fpsc.llm.prompts import generation_prompt
 from fpsc.llm.schemas import MCQ
 
-MAX_PER_CALL = 5
+MAX_PER_CALL = 4
 
 log = logging.getLogger(__name__)
 
@@ -96,15 +96,19 @@ def save_question(
         topic = syllabus.topic_by_id(topic_id)
         if topic:
             topic_name = topic.name
+    reference = source_reference or mcq.source_reference or ""
+    from fpsc.sources import parse_source_reference
+
+    source_folder, source_book = parse_source_reference(reference)
     conn.execute(
         "INSERT INTO questions(id, section, topic, topic_id, difficulty, question, "
         "options_json, correct_answer, explanation, source_type, source_reference, "
-        "verification_status, content_hash, normalized_hash) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "source_folder, source_book, verification_status, content_hash, normalized_hash) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             question_id, mcq.section, topic_name, topic_id or "", mcq.difficulty,
             mcq.question, json.dumps(mcq.options), mcq.correct_answer, mcq.explanation,
-            source_type, source_reference or mcq.source_reference or "",
+            source_type, reference, source_folder, source_book,
             verification_status, digest, normalized_question_hash(mcq.question),
         ),
     )
@@ -154,12 +158,28 @@ def _web_evidence(topic, difficulty: str, progress=None) -> list[dict]:
         return []
 
 
+def _make_verifier(generator_client):
+    """A second client, preferably on a different model than the generator."""
+    from fpsc.llm.groq_client import GroqClient
+
+    verifier = GroqClient()
+    try:
+        generator_model = (
+            generator_client.resolve_model() if hasattr(generator_client, "resolve_model") else ""
+        )
+        verifier.model = verifier.resolve_verifier_model(generator_model)
+    except Exception:  # noqa: BLE001 - fall back to the default model resolution
+        verifier.model = None
+    return verifier
+
+
 def fill_shortages(
     conn,
     client,
     quotas: list[Quota],
     *,
     statuses: tuple[str, ...] = ("Verified",),
+    verifier_client=None,
     use_evidence: bool = True,
     use_web: bool = False,
     folders: list[str] | None = None,
@@ -170,6 +190,7 @@ def fill_shortages(
     """Generate only the missing questions for each quota (bank-first)."""
     counts = bank_counts(conn, statuses)
     result = GenerationProgress()
+    verifier = verifier_client
     for quota in quotas:
         topic = syllabus.topic_by_id(quota.topic_id)
         if topic is None:
@@ -213,7 +234,20 @@ def fill_shortages(
                         try:
                             from fpsc.generation.verifier import verify_and_store
 
-                            outcome = verify_and_store(conn, client, saved, mcq, topic.name, evidence)
+                            if verifier is None:
+                                verifier = _make_verifier(client)
+                            try:
+                                outcome = verify_and_store(
+                                    conn, verifier, saved, mcq, topic.name, evidence
+                                )
+                            except Exception:  # noqa: BLE001 - second model may be limited
+                                if verifier is client:
+                                    raise
+                                if progress:
+                                    progress(f"{topic.name}: verifier model failed, retrying with the generator model")
+                                outcome = verify_and_store(
+                                    conn, client, saved, mcq, topic.name, evidence
+                                )
                             result.verified += int(outcome.verdict == "Verified")
                         except Exception as exc:  # noqa: BLE001 - keep the question for review
                             message = f"{topic.name} / {quota.difficulty}: verification failed: {exc}"

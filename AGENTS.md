@@ -34,7 +34,14 @@ pending a search key.
 - Model-output robustness: explicit section/difficulty in the prompt, per-question
   validation, and coercion of copied placeholders (e.g. "English|Professional");
   one malformed question no longer discards the whole batch.
-- Tests: 84 passing (`python -m pytest`).
+- Groq output-token guard: `max_tokens` is clamped to `llm.max_output_tokens` (4096) in one
+  central place, and generation batches are capped at 4 questions, fixing the HTTP 400
+  "max_tokens must be less than or equal to 4096" error on the Streamlit deployment.
+- Streamlit Question Bank: one-click "Verify pending questions" batch action.
+- Cross-model verification: a second Groq model (auto-selected, e.g. `qwen/qwen3.8-27b`)
+  independently solves each question, and `Verified` now requires a cited evidence quote.
+  Falls back to the generator model if the verifier is rate-limited.
+- Tests: 91 passing (`python -m pytest`).
 
 ## How to run
 

@@ -9,7 +9,7 @@ from fpsc.export import exporter, pdf as pdf_exporter
 from fpsc.stui.common import open_db, table
 
 HISTORY_HEADERS = ["Exam", "Mode", "Difficulty", "Marks", "Obtained", "%", "Correct",
-                   "Incorrect", "Unanswered", "Submitted"]
+                   "Incorrect", "Unanswered", "Submitted", "State"]
 
 
 def _history_rows() -> list[list]:
@@ -21,7 +21,8 @@ def _history_rows() -> list[list]:
     return [
         [r["id"], r["mode"], r["difficulty"], r["total_marks"], r["obtained_marks"],
          r["percentage"], r["correct"], r["incorrect"], r["unanswered"],
-         (r["submitted_at"] or "")[:19].replace("T", " ")]
+         (r["submitted_at"] or "")[:19].replace("T", " "),
+         "Completed" if not r["unanswered"] else f"Partial ({r['unanswered']} unanswered)"]
         for r in rows
     ]
 

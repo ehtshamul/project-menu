@@ -161,7 +161,6 @@ def _generation_worker(mode, difficulty, count, duration, statuses, use_web,
                         for topic, missing in sorted(result.shortages.items())
                     )
                 raise RuntimeError((result.message or "Could not build an exam.") + detail)
-            exam_session.start_exam(conn, result.exam_id)
             return result.exam_id
         finally:
             conn.close()

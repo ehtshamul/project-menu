@@ -53,6 +53,7 @@ class VerificationResult(BaseModel):
     evidence_supported: bool
     alternatives_unsupported: bool
     verdict: Literal["Verified", "Needs Review", "Rejected"]
+    evidence_quote: str = Field(default="", max_length=800)
     notes: str = Field(default="", max_length=1500)
 
 

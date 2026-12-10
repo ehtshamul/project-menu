@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
+
 import streamlit as st
 
 from fpsc import config, syllabus
 from fpsc.generation import dedupe
 from fpsc.generation.blueprint import Quota
 from fpsc.generation.generator import fill_shortages
+from fpsc.generation.verifier import evidence_for, verify_and_store
 from fpsc.llm.groq_client import GroqClient
+from fpsc.llm.schemas import MCQ
 from fpsc.stui.common import open_db, table
 
 BANK_HEADERS = ["ID", "Section", "Topic", "Difficulty", "Status", "Question"]
@@ -88,6 +92,65 @@ def _build_question_bank(topic_choice: str, difficulty: str, per_topic: int) -> 
         conn.close()
 
 
+def _pending_count() -> int:
+    conn = open_db()
+    try:
+        return conn.execute(
+            "SELECT COUNT(*) AS n FROM questions WHERE verification_status='Needs Review'"
+        ).fetchone()["n"]
+    finally:
+        conn.close()
+
+
+def _verify_pending(limit: int) -> None:
+    """One click: independently verify a batch of Needs Review questions."""
+    if not config.groq_api_key():
+        st.error("GROQ_API_KEY is not set. Add it to .env (or Streamlit secrets) and restart.")
+        return
+    conn = open_db()
+    client = GroqClient()
+    try:
+        rows = conn.execute(
+            "SELECT id, section, topic, topic_id, difficulty, question, options_json, "
+            "correct_answer, explanation FROM questions "
+            "WHERE verification_status='Needs Review' ORDER BY id LIMIT ?", (limit,),
+        ).fetchall()
+        if not rows:
+            st.info("No pending questions to verify.")
+            return
+        progress = st.progress(0.0, text="Verifying questions...")
+        verified = rejected = review = errors = 0
+        for index, row in enumerate(rows, start=1):
+            progress.progress(
+                (index - 1) / len(rows),
+                text=f"Verifying {row['id']} ({index}/{len(rows)})",
+            )
+            try:
+                mcq = MCQ(
+                    section=row["section"], topic=row["topic"], difficulty=row["difficulty"],
+                    question=row["question"], options=json.loads(row["options_json"]),
+                    correct_answer=row["correct_answer"], explanation=row["explanation"],
+                )
+                evidence = evidence_for(row["topic_id"] or None, row["question"])
+                outcome = verify_and_store(conn, client, row["id"], mcq, row["topic"], evidence)
+                if outcome.verdict == "Verified":
+                    verified += 1
+                elif outcome.verdict == "Rejected":
+                    rejected += 1
+                else:
+                    review += 1
+            except Exception as exc:  # noqa: BLE001 - one failure must not stop the batch
+                errors += 1
+                st.warning(f"{row['id']}: {exc}")
+        progress.progress(1.0, text="Verification finished")
+        st.success(
+            f"Verified {verified}, rejected {rejected}, still needs review {review}, "
+            f"errors {errors}."
+        )
+    finally:
+        conn.close()
+
+
 def render() -> None:
     st.title("Question Bank")
     st.markdown(_bank_summary())
@@ -117,3 +180,19 @@ def render() -> None:
         per_topic = st.number_input("Questions per topic", min_value=1, value=2, step=1)
         if st.button("Build / top up bank", type="primary"):
             _build_question_bank(topic, difficulty, int(per_topic))
+
+    with st.expander("Verify pending questions"):
+        st.markdown(
+            "Runs the independent AI check on questions marked `Needs Review` and updates "
+            "their status to Verified, Needs Review or Rejected. One Groq call per question, "
+            "so it respects rate limits by working in batches."
+        )
+        pending = _pending_count()
+        st.caption(f"{pending} question(s) pending verification")
+        if pending:
+            verify_limit = st.number_input(
+                "Questions to verify now", min_value=1, max_value=pending,
+                value=min(10, pending), step=1,
+            )
+            if st.button("Verify pending questions", type="primary"):
+                _verify_pending(int(verify_limit))

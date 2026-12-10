@@ -20,8 +20,12 @@ llm:
   provider: "groq"
   # Model is resolved from the live Groq model list at startup; never hardcode a retiring model.
   model: null
+  # Verification uses a different model when available (null = choose automatically).
+  verifier_model: null
   temperature: 0.4
   max_retries: 4
+  # Hard ceiling for completion tokens; the deployed model caps output at 4096.
+  max_output_tokens: 4096
   timeout_seconds: 60
   generation_batch_size: 5
 

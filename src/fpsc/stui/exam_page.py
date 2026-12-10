@@ -5,7 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from fpsc import config, syllabus
-from fpsc.exam import ai_review, evaluator, session as exam_session
+from fpsc.exam import ai_review, evaluator, session as exam_session, templates
 from fpsc.export import pdf as pdf_exporter
 from fpsc.generation.assembly import assemble_exam
 from fpsc.llm.groq_client import GroqClient
@@ -41,6 +41,7 @@ def _defaults() -> None:
     st.session_state.setdefault("q_use_web", False)
     st.session_state.setdefault("q_topics", [])
     st.session_state.setdefault("q_folders", [])
+    st.session_state.setdefault("q_allow_reuse", False)
 
 
 def _mode_changed() -> None:
@@ -49,7 +50,8 @@ def _mode_changed() -> None:
     st.session_state["q_duration"] = DEFAULT_DURATION[mode]
 
 
-def _generation_worker(mode, difficulty, count, duration, statuses, use_web, topic_ids, folders):
+def _generation_worker(mode, difficulty, count, duration, statuses, use_web, topic_ids, folders,
+                       allow_reuse):
     def work(progress):
         conn = open_db()
         try:
@@ -60,6 +62,7 @@ def _generation_worker(mode, difficulty, count, duration, statuses, use_web, top
                 question_count=count, duration_minutes=duration,
                 statuses=statuses, generate_if_missing=client is not None,
                 use_web=use_web, professional_topics=topic_ids, folders=folders,
+                allow_reuse=allow_reuse,
                 progress=progress,
             )
             if not result.exam_id:
@@ -71,7 +74,6 @@ def _generation_worker(mode, difficulty, count, duration, statuses, use_web, top
                 if result.errors:
                     detail += " Details: " + " | ".join(result.errors[:3])
                 raise RuntimeError((result.message or "Could not build an exam.") + detail)
-            exam_session.start_exam(conn, result.exam_id)
             return result.exam_id
         finally:
             conn.close()
@@ -107,6 +109,7 @@ def _job_poller() -> None:
 def _timer(exam_id: str) -> None:
     conn = open_db()
     try:
+        row = exam_session.exam_row(conn, exam_id)
         remaining = exam_session.remaining_seconds(conn, exam_id)
         expired = exam_session.time_up(conn, exam_id)
         if expired:
@@ -118,7 +121,76 @@ def _timer(exam_id: str) -> None:
         flash("warn", "Time is up - the test was submitted automatically.")
         st.rerun(scope="app")
         return
+    if row and row["status"] == "ready":
+        st.markdown(
+            f"⏱ **{format_seconds(remaining)}** available - the timer starts with your first answer."
+        )
+        return
     st.markdown(f"⏱ **{format_seconds(remaining)}** remaining")
+
+
+def _render_unfinished() -> None:
+    conn = open_db()
+    try:
+        exams = exam_session.unfinished_exams(conn)
+    finally:
+        conn.close()
+    if not exams:
+        return
+    with st.expander(f"Unfinished tests ({len(exams)})", expanded=False):
+        st.caption("Saved automatically. A test counts as Completed only after it is submitted.")
+        for exam in exams:
+            label_col, resume_col, abandon_col = st.columns([5, 1, 1])
+            state = "not started" if exam["status"] == "ready" else "in progress"
+            label_col.markdown(
+                f"`{exam['id']}` · {exam['answered']}/{exam['total']} answered · {state}"
+            )
+            if resume_col.button("Resume", key=f"resume-{exam['id']}", width="stretch"):
+                st.session_state["exam_id"] = exam["id"]
+                st.session_state["q_index"] = 0
+                st.session_state["results_visible"] = False
+                st.rerun()
+            if abandon_col.button("Abandon", key=f"abandon-{exam['id']}", width="stretch"):
+                conn = open_db()
+                try:
+                    exam_session.abandon_exam(conn, exam["id"])
+                finally:
+                    conn.close()
+                st.rerun()
+
+
+def _render_saved_tests() -> None:
+    conn = open_db()
+    try:
+        saved = templates.list_templates(conn)
+    finally:
+        conn.close()
+    if not saved:
+        return
+    with st.expander(f"Saved tests ({len(saved)})", expanded=False):
+        for template in saved:
+            label_col, start_col, delete_col = st.columns([5, 1, 1])
+            label_col.markdown(
+                f"**{template['title']}** · {template['questions']} questions · "
+                f"{template['mode']} · saved {template['created_at'][:10]}"
+            )
+            if start_col.button("Start", key=f"start-{template['id']}", width="stretch"):
+                conn = open_db()
+                try:
+                    new_exam = templates.clone_template_to_exam(conn, template["id"])
+                finally:
+                    conn.close()
+                st.session_state["exam_id"] = new_exam
+                st.session_state["q_index"] = 0
+                st.session_state["results_visible"] = False
+                st.rerun()
+            if delete_col.button("Delete", key=f"delete-{template['id']}", width="stretch"):
+                conn = open_db()
+                try:
+                    templates.delete_template(conn, template["id"])
+                finally:
+                    conn.close()
+                st.rerun()
 
 
 def _render_generator() -> None:
@@ -149,6 +221,11 @@ def _render_generator() -> None:
         _folder_choices(),
         key="q_folders",
     )
+    st.checkbox(
+        "Allow reuse of old questions if the bank is too small",
+        key="q_allow_reuse",
+        help="Off by default: every new test uses questions that were never used before.",
+    )
 
     generate_col, resume_col = st.columns([3, 1])
     if generate_col.button("Generate New Mock Test", type="primary", width="stretch"):
@@ -169,6 +246,7 @@ def _render_generator() -> None:
                 int(st.session_state["q_count"]), int(st.session_state["q_duration"]),
                 statuses, bool(st.session_state["q_use_web"]), topic_ids,
                 st.session_state["q_folders"] or None,
+                bool(st.session_state["q_allow_reuse"]),
             )
             jobs.start(worker)
             st.rerun()
@@ -185,6 +263,9 @@ def _render_generator() -> None:
             st.rerun()
         else:
             st.info("No unfinished test to resume.")
+
+    _render_unfinished()
+    _render_saved_tests()
 
 
 def _render_exam() -> None:
@@ -263,11 +344,23 @@ def _render_exam() -> None:
     if st.session_state.get("save_message"):
         st.caption(st.session_state["save_message"])
 
+    if st.button("Save & exit"):
+        st.session_state["exam_id"] = None
+        flash("info", "Test saved as unfinished - resume it from the Mock Test page.")
+        st.rerun()
+
     st.divider()
     if st.button("Submit Test", type="primary"):
         st.session_state["confirm_submit"] = True
     if st.session_state.get("confirm_submit"):
-        st.warning("Submit this test? Your answers cannot be changed after submission.")
+        unanswered = sum(1 for item in items if not item["answered"])
+        if unanswered:
+            st.warning(
+                f"Submit this test? {unanswered} of {len(items)} question(s) are unanswered. "
+                "Answers cannot be changed after submission."
+            )
+        else:
+            st.warning("Submit this test? Your answers cannot be changed after submission.")
         yes_col, no_col = st.columns(2)
         if yes_col.button("Confirm submit", type="primary", width="stretch"):
             conn = open_db()
@@ -335,10 +428,15 @@ def _render_results() -> None:
     finally:
         conn.close()
 
-    st.success(
-        f"Test submitted: {result.get('obtained_marks', 0)}/{result.get('total_marks', 0)} "
-        f"({result.get('percentage', 0)}%)."
+    unanswered = result.get("unanswered", 0)
+    summary = (
+        f"{result.get('obtained_marks', 0)}/{result.get('total_marks', 0)} "
+        f"({result.get('percentage', 0)}%)"
     )
+    if unanswered:
+        st.warning(f"Test submitted with {unanswered} unanswered question(s): {summary}.")
+    else:
+        st.success(f"Test completed - all questions answered: {summary}.")
 
     cols = st.columns(4)
     cols[0].metric("Score", f"{result.get('obtained_marks', 0)} / {result.get('total_marks', 0)}")
@@ -374,6 +472,21 @@ def _render_results() -> None:
 
     if feedback:
         st.markdown(feedback)
+
+    st.markdown("### Save this test")
+    title_col, save_col = st.columns([3, 1])
+    template_title = title_col.text_input(
+        "Test title", key="template_title", placeholder="e.g. Weekly mock 1"
+    )
+    if save_col.button("Save this test", width="stretch"):
+        conn = open_db()
+        try:
+            template_id = templates.save_exam_as_template(conn, exam_id, template_title)
+        finally:
+            conn.close()
+        st.success(
+            f"Saved as `{template_id}` - start it from Saved tests on the Mock Test page."
+        )
 
     st.markdown("## Answer review")
     for item in items:

@@ -61,3 +61,22 @@ def test_malformed_verifier_output():
     result = verifier.verify_question(FakeClient({"unexpected": True}), _mcq(), "Classification")
     assert result.verdict == "Needs Review"
     assert result.independent_answer == "Unsure"
+
+
+_EVIDENCE = [{"text": "020 is the DDC class for Library Science.", "source_reference": "book, p. 1"}]
+
+
+def test_verified_requires_evidence_quote():
+    result = verifier.verify_question(
+        FakeClient(_response(evidence_quote="")), _mcq(), "Classification", evidence=_EVIDENCE
+    )
+    assert result.verdict == "Needs Review"
+    assert "quote" in result.notes.lower()
+
+
+def test_verified_with_evidence_quote():
+    result = verifier.verify_question(
+        FakeClient(_response(evidence_quote="020 is the DDC class for Library Science.")),
+        _mcq(), "Classification", evidence=_EVIDENCE,
+    )
+    assert result.verdict == "Verified"

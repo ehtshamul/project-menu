@@ -90,8 +90,10 @@ def verification_prompt(
         + "\n\nDecide: (1) your independent answer, (2) whether the question has exactly one "
         "defensible answer, (3) whether the reference data supports the answer, (4) whether "
         "the other options are clearly wrong or unsupported.\n"
+        "If reference data supports the answer, quote the shortest passage that does.\n"
         'JSON: {"independent_answer": "A|B|C|D|Unsure", "agrees_with_key": true|false, '
         '"evidence_supported": true|false, "alternatives_unsupported": true|false, '
+        '"evidence_quote": "<short supporting quote or empty>", '
         '"verdict": "Verified|Needs Review|Rejected", "notes": "..."}'
     )
     return system, user
