@@ -64,8 +64,9 @@ def test_timer_starts_only_after_first_answer(tmp_path):
 def test_unfinished_tests_are_listed_and_can_be_abandoned(tmp_path):
     conn = _conn(tmp_path)
     _insert(conn, "LIB-0001")
+    _insert(conn, "LIB-0002")
     first = _exam(conn, ["LIB-0001"])
-    second = _exam(conn, ["LIB-0001"])
+    second = _exam(conn, ["LIB-0002"])
     items = session.exam_questions(conn, first)
     session.save_answer(conn, first, items[0]["question_id"], "A")
 

@@ -8,12 +8,16 @@ from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
-from fpsc import db, syllabus
+from fpsc import config, db, syllabus
+from fpsc.generation import availability
 from fpsc.generation.blueprint import Quota
 from fpsc.generation.dedupe import content_hash, normalized_question_hash
 from fpsc.llm.prompts import generation_prompt
 from fpsc.llm.schemas import MCQ
 
+# Hard ceiling: the prompt asks for at most 900 tokens per question and the
+# deployed models cap output at 4096, so more than four questions per call
+# would push max_tokens past the model limit.
 MAX_PER_CALL = 4
 
 log = logging.getLogger(__name__)
@@ -88,7 +92,10 @@ def save_question(
     digest = content_hash(mcq.question, mcq.options)
     from fpsc.generation.dedupe import check_duplicate
 
-    if check_duplicate(conn, mcq.question, mcq.options):
+    if check_duplicate(conn, mcq.question, mcq.options,
+                       token_threshold=float(
+                           (config.settings().get("dedupe") or {}).get("token_threshold", 0.85)
+                       )):
         return None
     question_id = db.next_question_id(conn)
     topic_name = mcq.topic
@@ -133,7 +140,10 @@ class GenerationProgress:
     failed: int = 0
     verified: int = 0
     remaining: int = 0
+    requested: int = 0
+    needs_review: int = 0
     errors: list[str] = field(default_factory=list)
+    per_topic: dict[str, dict] = field(default_factory=dict)
 
 
 def _retrieve_evidence(topic, difficulty: str, k: int = 6,
@@ -173,6 +183,24 @@ def _make_verifier(generator_client):
     return verifier
 
 
+def _safe_error(exc: Exception) -> str:
+    """Error text for the UI with anything that looks like a key masked."""
+    import re
+
+    text = str(exc)
+    text = re.sub(r"(sk-|gsk_|tvly-)[A-Za-z0-9_\-]+", r"\1***", text)
+    text = re.sub(r"(api[_-]?key['\"]?\s*[:=]\s*['\"]?)[^'\",\s]+", r"\1***", text, flags=re.I)
+    return text[:400]
+
+
+def _generation_limits() -> tuple[int, int]:
+    """Configured batch size (clamped to the token ceiling) and calls per quota."""
+    llm = config.settings().get("llm") or {}
+    batch = max(1, min(int(llm.get("generation_batch_size", MAX_PER_CALL)), MAX_PER_CALL))
+    calls = max(1, int(llm.get("max_calls_per_quota", 6)))
+    return batch, calls
+
+
 def fill_shortages(
     conn,
     client,
@@ -183,14 +211,26 @@ def fill_shortages(
     use_evidence: bool = True,
     use_web: bool = False,
     folders: list[str] | None = None,
+    reuse_window: int | None = None,
+    allow_reuse: bool = False,
     verify: bool = True,
     progress=None,
-    max_calls_per_quota: int = 3,
+    max_calls_per_quota: int | None = None,
 ) -> GenerationProgress:
-    """Generate only the missing questions for each quota (bank-first)."""
-    counts = bank_counts(conn, statuses)
+    """Generate only the questions that are actually missing (bank-first).
+
+    Availability uses the same rules as exam selection: verification status,
+    active reservations and completed usage. A failed quota no longer stops the
+    other topics.
+    """
+    counts = availability.eligible_counts(conn, statuses, reuse_window, allow_reuse)
     result = GenerationProgress()
     verifier = verifier_client
+    batch_ceiling, configured_calls = _generation_limits()
+    call_limit = max_calls_per_quota or configured_calls
+    llm_cfg = config.settings().get("llm") or {}
+    verify_without_evidence = bool(llm_cfg.get("verify_without_evidence", False))
+
     for quota in quotas:
         topic = syllabus.topic_by_id(quota.topic_id)
         if topic is None:
@@ -199,13 +239,21 @@ def fill_shortages(
         missing = quota.count - have
         if missing <= 0:
             continue
+        stats = result.per_topic.setdefault(
+            topic.name,
+            {"requested": 0, "generated": 0, "verified": 0, "needs_review": 0,
+             "rejected": 0, "duplicates": 0, "failed": 0},
+        )
         evidence = _retrieve_evidence(topic, quota.difficulty, folders=folders) if use_evidence else []
         if not evidence and use_web:
             evidence = _web_evidence(topic, quota.difficulty, progress)
         calls = 0
-        while missing > 0 and calls < max_calls_per_quota:
+        empty_streak = 0
+        while missing > 0 and calls < call_limit:
             calls += 1
-            batch = min(missing, MAX_PER_CALL)
+            batch = min(missing, batch_ceiling)
+            stats["requested"] += batch
+            result.requested += batch
             try:
                 questions = generate_questions(
                     client, section=topic.section, topic_name=topic.name,
@@ -213,13 +261,25 @@ def fill_shortages(
                     count=batch, evidence=evidence or None,
                     evidence_required=bool(evidence),
                 )
-            except Exception as exc:  # noqa: BLE001 - keep going on one failed batch
+            except Exception as exc:  # noqa: BLE001 - keep other topics going
                 result.failed += 1
-                message = f"{topic.name} / {quota.difficulty}: {exc}"
+                stats["failed"] += 1
+                message = f"{topic.name} / {quota.difficulty}: {_safe_error(exc)}"
                 result.errors.append(message)
                 if progress:
                     progress(message)
+                if batch_ceiling > 1 and "max_tokens" in str(exc).lower():
+                    batch_ceiling = max(1, batch_ceiling // 2)
+                    continue
                 break
+            if not questions:
+                empty_streak += 1
+                if progress:
+                    progress(f"{topic.name} / {quota.difficulty}: model returned no usable questions")
+                if empty_streak >= 2:
+                    break
+                continue
+            empty_streak = 0
             for mcq in questions:
                 saved = save_question(
                     conn, mcq, topic_id=topic.id,
@@ -227,41 +287,49 @@ def fill_shortages(
                     source_reference=evidence[0]["source_reference"] if evidence else None,
                     verification_status="Needs Review",
                 )
-                if saved:
-                    result.generated += 1
-                    missing -= 1
-                    if evidence and verify:
-                        try:
-                            from fpsc.generation.verifier import verify_and_store
-
-                            if verifier is None:
-                                verifier = _make_verifier(client)
-                            try:
-                                outcome = verify_and_store(
-                                    conn, verifier, saved, mcq, topic.name, evidence
-                                )
-                            except Exception:  # noqa: BLE001 - second model may be limited
-                                if verifier is client:
-                                    raise
-                                if progress:
-                                    progress(f"{topic.name}: verifier model failed, retrying with the generator model")
-                                outcome = verify_and_store(
-                                    conn, client, saved, mcq, topic.name, evidence
-                                )
-                            result.verified += int(outcome.verdict == "Verified")
-                        except Exception as exc:  # noqa: BLE001 - keep the question for review
-                            message = f"{topic.name} / {quota.difficulty}: verification failed: {exc}"
-                            result.errors.append(message)
-                            if progress:
-                                progress(message)
-                else:
+                if not saved:
                     result.duplicates += 1
+                    stats["duplicates"] += 1
+                    continue
+                result.generated += 1
+                stats["generated"] += 1
+                missing -= 1
+                outcome_verdict = ""
+                if verify and (evidence or verify_without_evidence):
+                    try:
+                        from fpsc.generation.verifier import verify_and_store
+
+                        if verifier is None:
+                            verifier = _make_verifier(client)
+                        try:
+                            outcome = verify_and_store(
+                                conn, verifier, saved, mcq, topic.name, evidence
+                            )
+                        except Exception:  # noqa: BLE001 - second model may be limited
+                            if verifier is client:
+                                raise
+                            if progress:
+                                progress(f"{topic.name}: verifier model failed, retrying with the generator model")
+                            outcome = verify_and_store(
+                                conn, client, saved, mcq, topic.name, evidence
+                            )
+                        outcome_verdict = outcome.verdict
+                        result.verified += int(outcome_verdict == "Verified")
+                        stats["verified"] += int(outcome_verdict == "Verified")
+                        stats["rejected"] += int(outcome_verdict == "Rejected")
+                    except Exception as exc:  # noqa: BLE001 - keep the question for review
+                        message = f"{topic.name} / {quota.difficulty}: verification failed: {_safe_error(exc)}"
+                        result.errors.append(message)
+                        if progress:
+                            progress(message)
+                if outcome_verdict not in ("Verified", "Rejected"):
+                    stats["needs_review"] += 1
+                    result.needs_review += 1
             if progress:
                 progress(f"{topic.name} / {quota.difficulty}: {missing} still missing")
-            if not questions:
-                break
+    remaining_counts = availability.eligible_counts(conn, statuses, reuse_window, allow_reuse)
     result.remaining = sum(
-        max(0, quota.count - bank_counts(conn, statuses).get(
+        max(0, quota.count - remaining_counts.get(
             (quota.topic_id, quota.difficulty), 0))
         for quota in quotas
     )

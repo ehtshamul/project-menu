@@ -48,7 +48,8 @@ class GroqClient:
                 raise LLMError("GROQ_API_KEY is not set. Add it to .env and restart the app.")
             from groq import Groq
 
-            self._client = Groq(api_key=self.api_key, timeout=DEFAULT_TIMEOUT)
+            timeout = float((config.settings().get("llm") or {}).get("timeout_seconds", DEFAULT_TIMEOUT))
+            self._client = Groq(api_key=self.api_key, timeout=timeout)
         return self._client
 
     def list_models(self) -> list[str]:
@@ -181,8 +182,15 @@ class GroqClient:
         cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.MULTILINE)
         try:
             data = json.loads(cleaned)
-        except json.JSONDecodeError as exc:
-            raise LLMError(f"Groq returned malformed JSON: {exc}") from exc
+        except json.JSONDecodeError:
+            # Recover the first JSON object from prose around it.
+            match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+            if not match:
+                raise LLMError("Groq returned malformed JSON.")
+            try:
+                data = json.loads(match.group(0))
+            except json.JSONDecodeError as exc:
+                raise LLMError(f"Groq returned malformed JSON: {exc}") from exc
         if not isinstance(data, dict):
             raise LLMError("Groq returned JSON that is not an object.")
         return data

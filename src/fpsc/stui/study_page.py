@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+from datetime import datetime
 from pathlib import Path
 
 import streamlit as st
@@ -13,7 +15,7 @@ from fpsc.rag import store
 from fpsc.stui.common import notice, open_db, table
 
 FLAGGED_HEADERS = ["Page", "Confidence", "Flags", "Preview"]
-ACTIONS = ["Rescan folder", "Run OCR", "Build chunks", "Index embeddings"]
+ACTIONS = ["Rescan folder", "Run OCR", "Build chunks"]
 
 
 def _study_overview() -> str:
@@ -33,6 +35,61 @@ def _study_overview() -> str:
     return f"**Pages:** {status}  \n**Chunks:** {chunks} · **Vectors:** {vectors}"
 
 
+def _index_dashboard(conn) -> None:
+    status = pipeline.index_status(conn)
+    total = status["total"] or 1
+    progress = status["indexed"] / total
+    st.markdown("### Vector index")
+    cols = st.columns(4)
+    cols[0].metric("Total chunks", status["total"])
+    cols[1].metric("Indexed", status["indexed"])
+    cols[2].metric("Missing", status["missing"])
+    cols[3].metric("Failed", status["failed"])
+    st.progress(min(1.0, progress), text=f"{round(progress * 100, 1)}% indexed")
+    st.caption(
+        f"Last run: {status['last_run'] or 'never'} · "
+        f"Last success: {status['last_success'] or 'never'}"
+        + (f" · Orphan vectors: {status['orphans']}" if status["orphans"] else "")
+    )
+    if status["vector_error"]:
+        st.error(f"Vector store error: {status['vector_error']}")
+    if status["failed_ids"]:
+        with st.expander(f"Failed chunks ({len(status['failed_ids'])})"):
+            st.code(", ".join(status["failed_ids"][:200]))
+
+    index_col, rebuild_col = st.columns(2)
+    if index_col.button("Index missing chunks", type="primary", width="stretch"):
+        _run_action("Index embeddings", None)
+    with rebuild_col:
+        confirm = st.checkbox("I understand the index is rebuilt from scratch (backup first)")
+        if st.button("Rebuild complete index", width="stretch", disabled=not confirm):
+            _rebuild_index()
+
+
+def _rebuild_index() -> None:
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    vector_dir = config.project_path("data", "vector_store")
+    backup_dir = config.project_path("data", "backups") / f"vector-{stamp}"
+    if vector_dir.exists():
+        backup_dir.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(vector_dir, backup_dir)
+        st.info(f"Vector store backed up to `{backup_dir}` before rebuilding.")
+    conn = open_db()
+    status = st.empty()
+    try:
+        store.reset()
+        with st.spinner("Rebuilding the complete vector index..."):
+            stats = pipeline.index_chunks(
+                conn, limit=None, progress=lambda m: status.info(str(m))
+            )
+        st.success(f"Rebuilt index: {stats.indexed} chunk(s) indexed, {stats.failed} failed.")
+        st.markdown(_study_overview())
+    except Exception as exc:  # noqa: BLE001 - show the failure in the UI
+        st.error(str(exc))
+    finally:
+        conn.close()
+
+
 def _run_action(action: str, limit: int | None) -> None:
     conn = open_db()
     db.init_db(conn)
@@ -47,7 +104,11 @@ def _run_action(action: str, limit: int | None) -> None:
             elif action == "Build chunks":
                 pipeline.build_chunks(conn, progress=lambda m: status.info(str(m)))
             else:
-                pipeline.index_chunks(conn, limit=batch, progress=lambda m: status.info(str(m)))
+                stats = pipeline.index_chunks(
+                    conn, limit=batch, progress=lambda m: status.info(str(m))
+                )
+                for message in stats.messages:
+                    st.warning(message)
         st.success("Done.")
         st.markdown(_study_overview())
     except Exception as exc:  # noqa: BLE001 - show the failure in the UI
@@ -198,6 +259,12 @@ def render() -> None:
     limit = limit_col.number_input("Batch limit (0 = all)", min_value=0, value=20, step=1)
     if run_col.button("Run", type="primary", width="stretch"):
         _run_action(action, limit or None)
+
+    conn = open_db()
+    try:
+        _index_dashboard(conn)
+    finally:
+        conn.close()
 
     st.markdown("### Flagged pages")
     st.caption(

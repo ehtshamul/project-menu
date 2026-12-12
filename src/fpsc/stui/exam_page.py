@@ -14,6 +14,7 @@ from fpsc.stui.common import (
     format_seconds,
     nav_markdown,
     open_db,
+    session_key,
     show_flash,
     table,
 )
@@ -71,6 +72,10 @@ def _generation_worker(mode, difficulty, count, duration, statuses, use_web, top
                     detail = " Shortage: " + ", ".join(
                         f"{topic} ({missing})" for topic, missing in sorted(result.shortages.items())
                     )
+                    detail += (
+                        " Tip: enable 'Allow reuse of old questions', abandon unfinished "
+                        "tests, or top up the Question Bank."
+                    )
                 if result.errors:
                     detail += " Details: " + " | ".join(result.errors[:3])
                 raise RuntimeError((result.message or "Could not build an exam.") + detail)
@@ -83,7 +88,7 @@ def _generation_worker(mode, difficulty, count, duration, statuses, use_web, top
 
 @st.fragment(run_every=2)
 def _job_poller() -> None:
-    job = jobs.current()
+    job = jobs.current(session_key())
     if job is None:
         return
     if job.status == "running":
@@ -92,11 +97,11 @@ def _job_poller() -> None:
     if job.status == "error":
         st.error(job.message)
         if st.button("Dismiss"):
-            jobs.consume()
+            jobs.consume(session_key())
             st.rerun(scope="app")
         return
     exam_id = job.exam_id
-    jobs.consume()
+    jobs.consume(session_key())
     if exam_id:
         st.session_state["exam_id"] = exam_id
         st.session_state["q_index"] = 0
@@ -229,7 +234,7 @@ def _render_generator() -> None:
 
     generate_col, resume_col = st.columns([3, 1])
     if generate_col.button("Generate New Mock Test", type="primary", width="stretch"):
-        if jobs.is_running():
+        if jobs.is_running(session_key()):
             st.warning("A generation job is already running - wait for it to finish.")
         else:
             mode = MODE_LABELS.get(st.session_state["mode_label"], "complete")
@@ -248,7 +253,7 @@ def _render_generator() -> None:
                 st.session_state["q_folders"] or None,
                 bool(st.session_state["q_allow_reuse"]),
             )
-            jobs.start(worker)
+            jobs.start(worker, session_key())
             st.rerun()
     if resume_col.button("Resume unfinished test", width="stretch"):
         conn = open_db()
@@ -540,5 +545,5 @@ def render() -> None:
         return
 
     _render_generator()
-    if jobs.current() is not None:
+    if jobs.current(session_key()) is not None:
         _job_poller()

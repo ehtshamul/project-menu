@@ -50,8 +50,50 @@ def create_exam(
         "VALUES(?,?,?,?)",
         [(exam_id, r["question_id"], r["order_index"], json.dumps(r["option_order"])) for r in records],
     )
+    try:
+        conn.executemany(
+            "INSERT INTO question_reservations(question_id, exam_id, status) VALUES(?,?, 'reserved')",
+            [(row["question_id"], exam_id) for row in records],
+        )
+    except Exception:
+        conn.rollback()
+        raise RuntimeError(
+            "One of the selected questions was reserved by another examination. "
+            "Please generate again."
+        )
     conn.commit()
     return exam_id
+
+
+def _release_reservations(conn, exam_id: str) -> None:
+    conn.execute(
+        "UPDATE question_reservations SET status='released', released_at=? "
+        "WHERE exam_id=? AND status='reserved'",
+        (db.now_iso(), exam_id),
+    )
+
+
+def _record_completed_usage(conn, exam_id: str) -> None:
+    """Move an exam's questions into completed usage (idempotent)."""
+    now = db.now_iso()
+    rows = conn.execute(
+        "SELECT question_id FROM exam_questions WHERE exam_id=?", (exam_id,)
+    ).fetchall()
+    for row in rows:
+        qid = row["question_id"]
+        exists = conn.execute(
+            "SELECT 1 FROM question_usage WHERE question_id=? AND exam_id=?", (qid, exam_id)
+        ).fetchone()
+        if exists:
+            continue
+        conn.execute(
+            "INSERT INTO question_usage(question_id, exam_id, used_at) VALUES(?,?,?)",
+            (qid, exam_id, now),
+        )
+        conn.execute(
+            "UPDATE questions SET usage_count=usage_count+1, last_used_at=? WHERE id=?",
+            (now, qid),
+        )
 
 
 def start_exam(conn, exam_id: str) -> None:
@@ -175,6 +217,7 @@ def abandon_exam(conn, exam_id: str) -> None:
         "UPDATE mock_exams SET status='abandoned' WHERE id=? AND status IN ('ready','in_progress')",
         (exam_id,),
     )
+    _release_reservations(conn, exam_id)
     conn.commit()
 
 
@@ -191,6 +234,8 @@ def submit_exam(conn, exam_id: str):
         "UPDATE mock_exams SET status='submitted', submitted_at=? WHERE id=?",
         (db.now_iso(), exam_id),
     )
+    _record_completed_usage(conn, exam_id)
+    _release_reservations(conn, exam_id)
     conn.commit()
     return evaluator.evaluate(conn, exam_id)
 

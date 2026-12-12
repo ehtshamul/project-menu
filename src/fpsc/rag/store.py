@@ -29,6 +29,11 @@ def count() -> int:
     return collection().count()
 
 
+def existing_ids() -> set[str]:
+    """Every vector id currently stored (used for incremental indexing)."""
+    return set(collection().get(include=[])["ids"])
+
+
 def upsert_chunks(rows: list[dict], batch_size: int = 64) -> int:
     """rows: {id, text, metadata}"""
     col = collection()

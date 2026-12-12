@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+import uuid
+
 import pandas as pd
 import streamlit as st
 
 from fpsc import db
+
+
+def session_key() -> str:
+    """Stable id for this browser session, used to scope background jobs."""
+    if "job_session_id" not in st.session_state:
+        st.session_state["job_session_id"] = uuid.uuid4().hex[:12]
+    return st.session_state["job_session_id"]
 
 
 def open_db():

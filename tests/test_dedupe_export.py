@@ -79,6 +79,15 @@ def test_exports_create_files(tmp_path):
     assert text.exists()
 
 
+def test_similarity_classification_levels():
+    from fpsc.generation.dedupe import classify_similarity
+
+    assert classify_similarity(0.97).startswith("Exact-ish")
+    assert classify_similarity(0.90).startswith("Highly similar")
+    assert classify_similarity(0.82).startswith("Uncertain")
+    assert classify_similarity(0.70).startswith("Similar wording")
+
+
 def test_backup_contains_db_and_config(tmp_path):
     conn = _conn(tmp_path)
     _insert(conn, "LIB-0001", "Which DDC class covers library science?")

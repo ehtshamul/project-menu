@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fpsc import config
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 DDL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -140,6 +140,15 @@ CREATE TABLE IF NOT EXISTS question_usage (
   used_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS question_reservations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_id TEXT NOT NULL REFERENCES questions(id),
+  exam_id TEXT NOT NULL REFERENCES mock_exams(id),
+  status TEXT NOT NULL DEFAULT 'reserved',
+  reserved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  released_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS ai_feedback (
   exam_id TEXT REFERENCES mock_exams(id) ON DELETE CASCADE,
   question_id TEXT REFERENCES questions(id),
@@ -181,6 +190,9 @@ CREATE INDEX IF NOT EXISTS idx_questions_pick
 CREATE INDEX IF NOT EXISTS idx_pages_status ON document_pages(status);
 CREATE INDEX IF NOT EXISTS idx_chunks_page ON chunks(page_id);
 CREATE INDEX IF NOT EXISTS idx_usage_question ON question_usage(question_id);
+CREATE INDEX IF NOT EXISTS idx_reservation_exam ON question_reservations(exam_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reservation_active
+  ON question_reservations(question_id) WHERE status='reserved';
 """
 
 
@@ -236,6 +248,17 @@ def _migrate(conn: sqlite3.Connection) -> None:
                 "UPDATE questions SET source_folder=?, source_book=? WHERE id=?",
                 (folder, book, row["id"]),
             )
+
+    # Schema v2: questions in ready/in-progress exams become active reservations.
+    # Historic question_usage rows are kept untouched; every insert is idempotent.
+    conn.execute(
+        "INSERT OR IGNORE INTO question_reservations(question_id, exam_id, status) "
+        "SELECT eq.question_id, eq.exam_id, 'reserved' FROM exam_questions eq "
+        "JOIN mock_exams e ON e.id = eq.exam_id "
+        "WHERE e.status IN ('ready','in_progress') "
+        "AND NOT EXISTS (SELECT 1 FROM question_reservations r "
+        "                WHERE r.question_id = eq.question_id AND r.status='reserved')"
+    )
     conn.commit()
 
 

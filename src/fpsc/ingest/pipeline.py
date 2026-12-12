@@ -244,21 +244,26 @@ def build_chunks(conn, progress=None) -> IngestStats:
 
 
 def index_chunks(conn, *, limit: int | None = None, progress=None) -> IngestStats:
+    import json as _json
+    import time
+
     from fpsc.rag import store
 
+    settings = config.settings().get("indexing") or {}
+    retries = max(1, int(settings.get("max_retries", 3)))
     stats = IngestStats()
     rows = conn.execute(
         "SELECT c.vector_id, c.text, c.ocr_confidence, c.topics_json, p.id AS page_id, "
         "p.rel_path, p.page_number FROM chunks c JOIN document_pages p ON p.id=c.page_id "
         "WHERE c.vector_id IS NOT NULL"
     ).fetchall()
-    existing = set(store.collection().get(include=[])["ids"])
+    existing = store.existing_ids()
     todo = [row for row in rows if row["vector_id"] not in existing]
     if limit:
         todo = todo[:limit]
     payload = []
     for row in todo:
-        topics = json.loads(row["topics_json"] or "[]")
+        topics = _json.loads(row["topics_json"] or "[]")
         payload.append({
             "id": row["vector_id"],
             "text": row["text"],
@@ -272,13 +277,83 @@ def index_chunks(conn, *, limit: int | None = None, progress=None) -> IngestStat
                 "ocr_confidence": float(row["ocr_confidence"] or 0),
             },
         })
+    failed: list[str] = []
     for start in range(0, len(payload), 64):
-        stats.indexed += store.upsert_chunks(payload[start:start + 64])
-        if progress and start % 640 == 0:
+        batch = payload[start:start + 64]
+        for attempt in range(1, retries + 1):
+            try:
+                store.upsert_chunks(batch)
+                stats.indexed += len(batch)
+                break
+            except Exception as exc:  # noqa: BLE001 - retry, then record the batch
+                if attempt == retries:
+                    failed.extend(item["id"] for item in batch)
+                    stats.messages.append(
+                        f"Batch at {start} failed after {retries} attempts: {exc}"
+                    )
+                else:
+                    time.sleep(min(2 ** attempt, 30))
+        if progress:
             progress(f"Indexed {stats.indexed}/{len(payload)} chunk(s)...")
+    stats.failed = len(failed)
+    conn.execute(
+        "INSERT INTO meta(key, value) VALUES('index_failed_ids', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (_json.dumps(failed),),
+    )
+    conn.execute(
+        "INSERT INTO meta(key, value) VALUES('index_last_run', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (db.now_iso(),),
+    )
+    if not failed:
+        conn.execute(
+            "INSERT INTO meta(key, value) VALUES('index_last_success', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (db.now_iso(),),
+        )
+    conn.commit()
     if progress:
-        progress(f"Indexed {stats.indexed} chunk(s).")
+        progress(
+            f"Indexed {stats.indexed} chunk(s)"
+            + (f", {stats.failed} failed." if stats.failed else ".")
+        )
     return stats
+
+
+def index_status(conn) -> dict:
+    """Integrity snapshot of the vector index for the dashboard."""
+    import json as _json
+
+    from fpsc.rag import store
+
+    total = conn.execute(
+        "SELECT COUNT(*) AS n FROM chunks WHERE vector_id IS NOT NULL"
+    ).fetchone()["n"]
+    try:
+        existing = store.existing_ids()
+        vector_error = ""
+    except Exception as exc:  # noqa: BLE001 - the store may not exist yet
+        existing = set()
+        vector_error = str(exc)
+    db_ids = {
+        row["vector_id"] for row in conn.execute(
+            "SELECT vector_id FROM chunks WHERE vector_id IS NOT NULL"
+        )
+    }
+    indexed = len(db_ids & existing)
+    failed = _json.loads(db.get_meta(conn, "index_failed_ids", "[]") or "[]")
+    return {
+        "total": total,
+        "indexed": indexed,
+        "missing": max(0, total - indexed),
+        "failed": len(failed),
+        "failed_ids": failed,
+        "orphans": len(existing - db_ids),
+        "last_run": db.get_meta(conn, "index_last_run"),
+        "last_success": db.get_meta(conn, "index_last_success"),
+        "vector_error": vector_error,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

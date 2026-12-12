@@ -69,6 +69,18 @@ def check_duplicate(conn, question: str, options: dict[str, str],
     return best
 
 
+def classify_similarity(score: float, *, review: float = 0.88,
+                        reject: float = 0.95) -> str:
+    """Human-readable class for a semantic similarity score (never auto-deletes)."""
+    if score >= reject:
+        return "Exact-ish duplicate - reject"
+    if score >= review:
+        return "Highly similar - review concept overlap"
+    if score >= 0.80:
+        return "Uncertain similarity - manual review"
+    return "Similar wording, different concept - accept"
+
+
 def semantic_duplicate_pairs(conn, *, threshold: float = 0.92,
                              limit: int = 2000) -> list[dict]:
     """Embedding-based near-duplicates across the bank (local ONNX model)."""

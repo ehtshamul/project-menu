@@ -5,9 +5,9 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
-from fpsc import db, syllabus
+from fpsc import config, db, syllabus
 from fpsc.exam import session
-from fpsc.generation import generator
+from fpsc.generation import availability, generator
 from fpsc.generation.blueprint import Quota, build_quotas
 
 
@@ -21,27 +21,9 @@ class AssemblyResult:
     errors: list[str] = field(default_factory=list)
 
 
-def _recent_exam_ids(conn, window: int) -> list[str]:
-    rows = conn.execute(
-        "SELECT DISTINCT exam_id FROM question_usage ORDER BY used_at DESC LIMIT ?", (window,)
-    ).fetchall()
-    return [row["exam_id"] for row in rows]
-
-
 def _excluded_ids(conn, window: int | None) -> set[str]:
-    """Question ids already used. window=None excludes every previously used question."""
-    if window is None:
-        rows = conn.execute("SELECT DISTINCT question_id FROM question_usage").fetchall()
-        return {row["question_id"] for row in rows}
-    exams = _recent_exam_ids(conn, window)
-    if not exams:
-        return set()
-    placeholders = ",".join("?" for _ in exams)
-    rows = conn.execute(
-        f"SELECT DISTINCT question_id FROM question_usage WHERE exam_id IN ({placeholders})",
-        exams,
-    ).fetchall()
-    return {row["question_id"] for row in rows}
+    """Question ids already used by submitted exams or reserved by active ones."""
+    return availability.excluded_ids(conn, window)
 
 
 def _balanced_take(pool: list[dict], count: int, folder_tally: dict[str, int]) -> list[dict]:
@@ -85,6 +67,7 @@ def select_for_quotas(
 ) -> tuple[list[dict], dict[str, int]]:
     rng = rng or random.Random()
     excluded = _excluded_ids(conn, reuse_window)
+    reserved = availability.active_reserved_ids(conn)
     placeholders = ",".join("?" for _ in statuses)
     selected: list[dict] = []
     shortages: dict[str, int] = {}
@@ -108,6 +91,7 @@ def select_for_quotas(
             stale = [
                 dict(row) for row in rows
                 if row["id"] not in used and row["id"] not in fresh_ids
+                and row["id"] not in reserved
             ]
         take = _balanced_take(fresh + stale, quota.count, folder_tally)
         selected.extend(take)
@@ -163,7 +147,8 @@ def assemble_exam(
     if client is not None and generate_if_missing:
         progress_state = generator.fill_shortages(
             conn, client, quotas, statuses=statuses, use_web=use_web,
-            folders=folders, progress=progress,
+            folders=folders, reuse_window=reuse_window,
+            allow_reuse=allow_reuse, progress=progress,
         )
         generated = progress_state.generated
         errors = progress_state.errors
@@ -172,10 +157,19 @@ def assemble_exam(
         conn, quotas, statuses=statuses, reuse_window=reuse_window,
         allow_reuse=allow_reuse, rng=rng,
     )
-    if not selected:
+    requested = sum(quota.count for quota in quotas)
+    exam_cfg = config.settings().get("exam") or {}
+    min_ratio = float(exam_cfg.get("min_questions_ratio", 0.25))
+    minimum = max(1, int(requested * min_ratio))
+    if not selected or len(selected) < minimum:
         return AssemblyResult(
             shortages=shortages, generated=generated,
-            message="No fresh questions are available for this configuration.",
+            message=(
+                "No fresh questions are available for this configuration."
+                if not selected else
+                f"Only {len(selected)} of {requested} questions could be selected "
+                f"(minimum {minimum})."
+            ),
             errors=errors,
         )
     exam_id = session.create_exam(
@@ -183,7 +177,6 @@ def assemble_exam(
         duration_minutes=duration_minutes, marks_per_question=marks_per_question,
         rng=rng, config_json={"statuses": list(statuses), "shortages": shortages},
     )
-    _record_usage(conn, exam_id, [q["id"] for q in selected])
     message = f"Exam created with {len(selected)} questions."
     if shortages:
         message += f" Short of the full blueprint in {len(shortages)} topic(s)."

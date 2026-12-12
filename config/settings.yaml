@@ -27,7 +27,22 @@ llm:
   # Hard ceiling for completion tokens; the deployed model caps output at 4096.
   max_output_tokens: 4096
   timeout_seconds: 60
-  generation_batch_size: 5
+  # Clamped to 4 questions per call: the prompt reserves ~900 output tokens per
+  # question and deployed models cap output at 4096 tokens.
+  generation_batch_size: 4
+  max_calls_per_quota: 6
+  # Off by default: without retrieved evidence a question stays in Needs Review.
+  verify_without_evidence: false
+
+dedupe:
+  # Token-similarity thresholds used for classification (never auto-delete).
+  review_threshold: 0.88
+  reject_threshold: 0.95
+  token_threshold: 0.85
+
+indexing:
+  batch_size: 64
+  max_retries: 3
 
 embeddings:
   # Application Control policy blocks transformers/regex DLLs on this PC.
@@ -55,6 +70,9 @@ exam:
   marks_per_question: 1
   duration_minutes: 100
   autosave: true
+  # Refuse to create a mock test shorter than this share of the blueprint
+  # (0 disables the guard and always creates a partial paper).
+  min_questions_ratio: 0.25
 
 privacy:
   send_book_excerpts_to_api: true

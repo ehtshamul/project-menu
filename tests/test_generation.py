@@ -2,7 +2,9 @@
 
 import pytest
 
+from fpsc import db
 from fpsc.generation import generator
+from fpsc.generation.blueprint import Quota
 
 
 class FakeClient:
@@ -69,3 +71,72 @@ def test_count_is_respected():
     questions = [_question(question=f"Question number {i} about words?") for i in range(3)]
     result = _generate(FakeClient({"questions": questions}), count=2)
     assert len(result) == 2
+
+
+def _conn(tmp_path):
+    conn = db.connect(tmp_path / "gen.db")
+    db.init_db(conn)
+    db.sync_topics(conn)
+    return conn
+
+
+def _seed_verified(conn, qid, topic_id="classification", difficulty="Medium"):
+    conn.execute(
+        "INSERT INTO questions(id, section, topic, topic_id, difficulty, question, "
+        "options_json, correct_answer, explanation, source_type, verification_status) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        (qid, "Professional", topic_id.title(), topic_id, difficulty,
+         f"Question {qid} about library science?",
+         '{"A": "a", "B": "b", "C": "c", "D": "d"}', "B", "Because.",
+         "AI-Generated", "Verified"),
+    )
+    conn.commit()
+
+
+class FlakyClient:
+    def __init__(self):
+        self.calls = 0
+
+    def complete_json(self, system, user, **kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            raise RuntimeError("rate limited for key gsk_secret123")
+        return {"questions": [_question(
+            section="Professional", topic="Cataloguing: Theory and Practice",
+            difficulty="Medium",
+        )]}
+
+
+def test_fill_shortages_continues_after_a_failed_topic(tmp_path):
+    conn = _conn(tmp_path)
+    result = generator.fill_shortages(
+        conn, FlakyClient(),
+        [Quota("professional", "classification", "Medium", 1),
+         Quota("professional", "cataloguing", "Medium", 1)],
+        use_evidence=False, max_calls_per_quota=2,
+    )
+    assert result.failed == 1
+    assert result.generated == 1
+    assert any("Classification" in error for error in result.errors)
+    assert all("gsk_secret123" not in error for error in result.errors)
+
+
+def test_fill_shortages_uses_available_counts(tmp_path):
+    conn = _conn(tmp_path)
+    _seed_verified(conn, "LIB-0001")
+    conn.execute(
+        "INSERT INTO mock_exams(id, mode, status) VALUES('EXAM-OLD','professional','submitted')"
+    )
+    conn.execute(
+        "INSERT INTO question_usage(question_id, exam_id) VALUES('LIB-0001','EXAM-OLD')"
+    )
+    conn.commit()
+    client = FakeClient({"questions": [_question(
+        section="Professional", difficulty="Medium",
+    )]})
+    result = generator.fill_shortages(
+        conn, client, [Quota("professional", "classification", "Medium", 1)],
+        use_evidence=False,
+    )
+    assert result.requested == 1
+    assert result.generated == 1
