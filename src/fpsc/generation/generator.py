@@ -42,8 +42,17 @@ def generate_questions(
     )
     data = client.complete_json(system, user, max_tokens=max(1600, count * 900))
     raw_questions = data.get("questions") if isinstance(data, dict) else None
+    if raw_questions is None and isinstance(data, dict):
+        for key in ("mcqs", "items", "quiz", "data"):
+            candidate = data.get(key)
+            if isinstance(candidate, list):
+                raw_questions = candidate
+                break
+    if raw_questions is None and isinstance(data, dict) and isinstance(data.get("question"), str):
+        raw_questions = [data]
     if not isinstance(raw_questions, list):
-        raise ValueError("Model returned JSON without a 'questions' list.")
+        keys = ", ".join(sorted(data)) if isinstance(data, dict) else type(data).__name__
+        raise ValueError(f"Model returned JSON without a 'questions' list (keys: {keys}).")
 
     wanted_section = section.capitalize()
     accepted: list[MCQ] = []

@@ -192,6 +192,9 @@ class GroqClient:
             except json.JSONDecodeError as exc:
                 raise LLMError(f"Groq returned malformed JSON: {exc}") from exc
         if not isinstance(data, dict):
+            if isinstance(data, list):
+                # A bare list of questions is a common model shortcut.
+                return {"questions": data}
             raise LLMError("Groq returned JSON that is not an object.")
         return data
 

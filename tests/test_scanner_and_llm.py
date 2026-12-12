@@ -43,6 +43,10 @@ def test_parse_json_rejects_malformed():
         GroqClient.parse_json("{not json")
 
 
+def test_parse_json_wraps_bare_list():
+    assert GroqClient.parse_json('[{"question": "q"}]') == {"questions": [{"question": "q"}]}
+
+
 def test_missing_api_key_raises(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     client = GroqClient(api_key="")

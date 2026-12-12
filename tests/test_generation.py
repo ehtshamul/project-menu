@@ -67,6 +67,16 @@ def test_missing_questions_list_raises():
         _generate(FakeClient({"unexpected": []}))
 
 
+def test_alternative_questions_key_is_accepted():
+    result = _generate(FakeClient({"mcqs": [_question()]}))
+    assert len(result) == 1
+
+
+def test_single_question_object_is_accepted():
+    result = _generate(FakeClient(_question()))
+    assert len(result) == 1
+
+
 def test_count_is_respected():
     questions = [_question(question=f"Question number {i} about words?") for i in range(3)]
     result = _generate(FakeClient({"questions": questions}), count=2)
