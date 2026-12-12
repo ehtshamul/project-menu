@@ -75,6 +75,12 @@ def main() -> None:
     )
     st.markdown(f"<style>{CUSTOM_CSS}</style>", unsafe_allow_html=True)
     _bootstrap_db()
+    try:
+        from fpsc.export import backup
+
+        backup.maybe_daily_backup()
+    except Exception:  # noqa: BLE001 - a backup failure must never stop the app
+        pass
 
     with st.sidebar:
         st.title("📚 FPSC Library Assistant")

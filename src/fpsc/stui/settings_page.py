@@ -93,3 +93,36 @@ def render() -> None:
                     f"⬇ Save {path.name}", path.read_bytes(),
                     file_name=path.name, mime=mime,
                 )
+
+    st.markdown("#### Off-site backup")
+    st.caption(
+        "The full backup (database, configuration and vector store) is written to the "
+        "app's disk. Download the .zip so it survives a redeploy or container reset."
+    )
+    if st.button("Prepare full backup (.zip)"):
+        conn = open_db()
+        try:
+            st.session_state["backup_zip"] = str(backup.create_backup_zip(conn))
+        except Exception as exc:  # noqa: BLE001 - show failures in the UI
+            st.error(str(exc))
+        finally:
+            conn.close()
+    saved_zip = st.session_state.get("backup_zip")
+    if saved_zip:
+        path = Path(saved_zip)
+        if path.exists():
+            st.download_button(
+                "⬇ Download full backup", path.read_bytes(),
+                file_name=path.name, mime="application/zip",
+            )
+    backup_root = config.project_path("data", "backups")
+    if backup_root.exists():
+        entries = sorted(
+            (p for p in backup_root.iterdir() if p.name.startswith("backup-")),
+            key=lambda p: p.name, reverse=True,
+        )[:5]
+        if entries:
+            st.caption(
+                "Recent backups on disk: "
+                + " · ".join(f"`{p.name}`" for p in entries)
+            )

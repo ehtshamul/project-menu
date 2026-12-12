@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -66,3 +67,47 @@ def restore_backup(source: Path, *, restore_config: bool = False) -> Path:
             if path.suffix in {".json", ".yaml", ".toml"}:
                 shutil.copy2(path, config.CONFIG_DIR / path.name)
     return safety
+
+
+def create_backup_zip(conn=None, *, destination: Path | None = None) -> Path:
+    """Create a backup folder and pack it into a single downloadable .zip."""
+    folder = create_backup(conn, destination=destination)
+    archive = folder.with_suffix(".zip")
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as handle:
+        for path in folder.rglob("*"):
+            if path.is_file():
+                handle.write(path, path.relative_to(folder.parent))
+    return archive
+
+
+def prune_backups(keep: int = 10, root: Path | None = None) -> list[Path]:
+    """Delete the oldest backup sets beyond `keep`; the newest are never touched."""
+    root = root or config.project_path("data", "backups")
+    if not root.exists():
+        return []
+    sets: dict[str, list[Path]] = {}
+    for path in root.iterdir():
+        if path.name.startswith("backup-"):
+            sets.setdefault(path.stem, []).append(path)
+    removed: list[Path] = []
+    for stem in sorted(sets)[:-keep] if keep > 0 else sorted(sets):
+        for path in sets[stem]:
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+            removed.append(path)
+    return removed
+
+
+def maybe_daily_backup(conn=None, *, keep: int = 7,
+                       root: Path | None = None) -> Path | None:
+    """Create at most one automatic backup per day, then prune old ones."""
+    root = root or config.project_path("data", "backups")
+    root.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d")
+    if any(path.name.startswith(f"backup-{stamp}") for path in root.iterdir()):
+        return None
+    path = create_backup(conn, destination=root)
+    prune_backups(keep, root)
+    return path

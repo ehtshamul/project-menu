@@ -100,3 +100,25 @@ def test_backup_contains_db_and_config(tmp_path):
     finally:
         restored.close()
     assert count == 1
+
+
+def test_backup_zip_and_prune(tmp_path):
+    conn = _conn(tmp_path)
+    _insert(conn, "LIB-0001", "Which DDC class covers library science?")
+    root = tmp_path / "backups"
+    archive = backup.create_backup_zip(conn, destination=root)
+    assert archive.exists() and archive.suffix == ".zip"
+    for day in range(1, 4):
+        (root / f"backup-2020010{day}-000000").mkdir()
+    removed = backup.prune_backups(keep=2, root=root)
+    assert removed
+    remaining = sorted(p.stem for p in root.iterdir())
+    assert len(set(remaining)) <= 3  # newest zip plus the two newest folders
+
+
+def test_maybe_daily_backup_runs_once_per_day(tmp_path):
+    conn = _conn(tmp_path)
+    root = tmp_path / "daily"
+    first = backup.maybe_daily_backup(conn, keep=5, root=root)
+    assert first is not None
+    assert backup.maybe_daily_backup(conn, keep=5, root=root) is None
