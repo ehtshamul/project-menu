@@ -56,6 +56,13 @@ def _drop_similar(selected: list[dict], threshold: float = 0.85) -> tuple[list[d
     return kept, dropped
 
 
+SOURCE_TYPES: dict[str, tuple[str, ...]] = {
+    "book": ("Uploaded Book",),
+    "web": ("AI-Generated (web research)",),
+    "ai": ("AI-Generated (model knowledge)", "AI-Generated"),
+}
+
+
 def select_for_quotas(
     conn,
     quotas: list[Quota],
@@ -63,23 +70,30 @@ def select_for_quotas(
     statuses: tuple[str, ...] = ("Verified",),
     reuse_window: int | None = None,
     allow_reuse: bool = False,
+    source_types: tuple[str, ...] | None = None,
     rng: random.Random | None = None,
 ) -> tuple[list[dict], dict[str, int]]:
     rng = rng or random.Random()
     excluded = _excluded_ids(conn, reuse_window)
     reserved = availability.active_reserved_ids(conn)
     placeholders = ",".join("?" for _ in statuses)
+    source_clause = ""
+    if source_types:
+        source_clause = " AND source_type IN (" + ",".join("?" for _ in source_types) + ")"
     selected: list[dict] = []
     shortages: dict[str, int] = {}
     used: set[str] = set()
     folder_tally: dict[str, int] = {}
 
     for quota in quotas:
+        params = [*statuses, quota.topic_id, quota.difficulty, *(source_types or ())]
         rows = conn.execute(
-            f"SELECT id, correct_answer, options_json, question, source_folder FROM questions "
-            f"WHERE verification_status IN ({placeholders}) AND topic_id=? AND difficulty=? "
+            f"SELECT id, topic_id, correct_answer, options_json, question, source_folder "
+            f"FROM questions "
+            f"WHERE verification_status IN ({placeholders}) AND topic_id=? AND difficulty=?"
+            f"{source_clause} "
             f"ORDER BY usage_count ASC, COALESCE(last_used_at,'') ASC, RANDOM()",
-            (*statuses, quota.topic_id, quota.difficulty),
+            params,
         ).fetchall()
         fresh = [
             dict(row) for row in rows
@@ -103,6 +117,11 @@ def select_for_quotas(
 
     rng.shuffle(selected)
     selected, dropped = _drop_similar(selected)
+    allowed_topics = {quota.topic_id for quota in quotas}
+    leaked = [item for item in selected if item.get("topic_id") not in allowed_topics]
+    if leaked:
+        # Defence in depth: never let a question outside the requested topics through.
+        selected = [item for item in selected if item.get("topic_id") in allowed_topics]
     return selected, shortages
 
 
@@ -134,6 +153,7 @@ def assemble_exam(
     folders: list[str] | None = None,
     reuse_window: int | None = None,
     allow_reuse: bool = False,
+    source_mode: str = "auto",
     progress=None,
     rng: random.Random | None = None,
 ) -> AssemblyResult:
@@ -148,14 +168,14 @@ def assemble_exam(
         progress_state = generator.fill_shortages(
             conn, client, quotas, statuses=statuses, use_web=use_web,
             folders=folders, reuse_window=reuse_window,
-            allow_reuse=allow_reuse, progress=progress,
+            allow_reuse=allow_reuse, source_mode=source_mode, progress=progress,
         )
         generated = progress_state.generated
         errors = progress_state.errors
 
     selected, shortages = select_for_quotas(
         conn, quotas, statuses=statuses, reuse_window=reuse_window,
-        allow_reuse=allow_reuse, rng=rng,
+        allow_reuse=allow_reuse, source_types=SOURCE_TYPES.get(source_mode), rng=rng,
     )
     requested = sum(quota.count for quota in quotas)
     exam_cfg = config.settings().get("exam") or {}

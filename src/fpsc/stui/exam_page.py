@@ -26,6 +26,12 @@ MODE_LABELS = {
     "Professional only (80 marks)": "professional",
 }
 DEFAULT_DURATION = {"complete": 100, "english": 20, "professional": 80}
+SOURCE_LABELS = {
+    "Any in bank": "auto",
+    "Book-grounded": "book",
+    "Web-researched": "web",
+    "AI only (model knowledge)": "ai",
+}
 
 
 def _folder_choices() -> list[str]:
@@ -43,6 +49,7 @@ def _defaults() -> None:
     st.session_state.setdefault("q_topics", [])
     st.session_state.setdefault("q_folders", [])
     st.session_state.setdefault("q_allow_reuse", False)
+    st.session_state.setdefault("q_source", "Any in bank")
 
 
 def _mode_changed() -> None:
@@ -52,7 +59,7 @@ def _mode_changed() -> None:
 
 
 def _generation_worker(mode, difficulty, count, duration, statuses, use_web, topic_ids, folders,
-                       allow_reuse):
+                       allow_reuse, source_mode="auto"):
     def work(progress):
         conn = open_db()
         try:
@@ -63,7 +70,7 @@ def _generation_worker(mode, difficulty, count, duration, statuses, use_web, top
                 question_count=count, duration_minutes=duration,
                 statuses=statuses, generate_if_missing=client is not None,
                 use_web=use_web, professional_topics=topic_ids, folders=folders,
-                allow_reuse=allow_reuse,
+                allow_reuse=allow_reuse, source_mode=source_mode,
                 progress=progress,
             )
             if not result.exam_id:
@@ -201,6 +208,14 @@ def _render_saved_tests() -> None:
 def _render_generator() -> None:
     st.radio("Test type", list(MODE_LABELS), horizontal=True, key="mode_label", on_change=_mode_changed)
     st.radio("Difficulty", ["Mixed", "Easy", "Medium", "Hard"], horizontal=True, key="q_difficulty")
+    st.radio(
+        "Question source", list(SOURCE_LABELS), horizontal=True, key="q_source",
+        help=(
+            "Any in bank uses every source; Book-grounded only uses questions from your "
+            "uploaded books; Web-researched only uses web-researched questions; AI only "
+            "uses model knowledge. Generation follows the same choice."
+        ),
+    )
 
     count_col, duration_col = st.columns(2)
     count_col.number_input("Questions", min_value=1, max_value=200, step=1, key="q_count")
@@ -242,16 +257,25 @@ def _render_generator() -> None:
                 ("Verified", "Needs Review")
                 if st.session_state["q_allow_unverified"] else ("Verified",)
             )
+            selected_topics = st.session_state["q_topics"]
             topic_ids = [
                 t.id for t in syllabus.professional_topics()
-                if t.name in st.session_state["q_topics"]
-            ] or None
+                if t.name in selected_topics
+            ]
+            if selected_topics and not topic_ids:
+                st.error(
+                    "The selected professional topics no longer match the syllabus "
+                    "(it may have changed). Re-select them and try again."
+                )
+                return
+            topic_ids = topic_ids or None
             worker = _generation_worker(
                 mode, st.session_state["q_difficulty"] or "Mixed",
                 int(st.session_state["q_count"]), int(st.session_state["q_duration"]),
                 statuses, bool(st.session_state["q_use_web"]), topic_ids,
                 st.session_state["q_folders"] or None,
                 bool(st.session_state["q_allow_reuse"]),
+                SOURCE_LABELS.get(st.session_state["q_source"], "auto"),
             )
             jobs.start(worker, session_key())
             st.rerun()

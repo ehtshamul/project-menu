@@ -18,6 +18,12 @@ MODE_LABELS = {
     "Professional only (80 marks)": "professional",
 }
 DEFAULT_DURATION = {"complete": 100, "english": 20, "professional": 80}
+SOURCE_LABELS = {
+    "Any in bank": "auto",
+    "Book-grounded": "book",
+    "Web-researched": "web",
+    "AI only (model knowledge)": "ai",
+}
 
 
 def _header(conn, exam_id: str) -> str:
@@ -140,7 +146,7 @@ def _folder_choices() -> list[tuple[str, str]]:
 
 
 def _generation_worker(mode, difficulty, count, duration, statuses, use_web,
-                       topic_ids, folders):
+                       topic_ids, folders, source_mode="auto"):
     def work(progress):
         conn = open_db()
         try:
@@ -151,6 +157,7 @@ def _generation_worker(mode, difficulty, count, duration, statuses, use_web,
                 question_count=count, duration_minutes=duration,
                 statuses=statuses, generate_if_missing=client is not None,
                 use_web=use_web, professional_topics=topic_ids, folders=folders,
+                source_mode=source_mode,
                 progress=progress,
             )
             if not result.exam_id:
@@ -169,22 +176,30 @@ def _generation_worker(mode, difficulty, count, duration, statuses, use_web,
 
 
 def on_generate(mode_label, difficulty, count, duration, allow_unverified, use_web,
-                professional_topics, study_folders):
+                professional_topics, study_folders, source_mode_label="Any in bank"):
     if jobs.is_running():
         return (
             notice("warn", "A generation job is already running - wait for it to finish."),
         ) + (gr.skip(),) * 12
     mode = MODE_LABELS.get(mode_label, "complete")
     statuses = ("Verified", "Needs Review") if allow_unverified else ("Verified",)
+    selected_topics = professional_topics or []
     topic_ids = [
         t.id for t in syllabus.professional_topics()
-        if t.name in (professional_topics or [])
-    ] or None
+        if t.name in selected_topics
+    ]
+    if selected_topics and not topic_ids:
+        return (
+            notice("error", "The selected professional topics no longer match the syllabus. "
+                            "Re-select them and try again."),
+        ) + (gr.skip(),) * 12
+    topic_ids = topic_ids or None
     worker = _generation_worker(
         mode, difficulty or "Mixed",
         int(count) if count else None,
         int(duration) if duration else DEFAULT_DURATION[mode],
         statuses, bool(use_web), topic_ids, study_folders or None,
+        SOURCE_LABELS.get(source_mode_label, "auto"),
     )
     job = jobs.start(worker)
     return (
@@ -370,6 +385,10 @@ def build_exam_tab() -> None:
         with gr.Row():
             count = gr.Number(label="Questions", value=100, precision=0, minimum=1, maximum=200)
             duration = gr.Number(label="Duration in minutes", value=100, precision=0, minimum=1)
+        source = gr.Radio(
+            list(SOURCE_LABELS), value="Any in bank", label="Question source",
+            info="Filters both bank selection and generation (book, web or model knowledge).",
+        )
         mode.change(
             lambda label: (
                 gr.update(value={"complete": 100, "english": 20, "professional": 80}.get(
@@ -441,7 +460,7 @@ def build_exam_tab() -> None:
         generate_btn.click(
             on_generate,
             [mode, difficulty, count, duration, allow_unverified, use_web,
-             professional_topics, study_folders],
+             professional_topics, study_folders, source],
             generate_outputs, show_progress="full",
         )
         resume_btn.click(on_resume, [], generate_outputs)

@@ -222,6 +222,7 @@ def fill_shortages(
     folders: list[str] | None = None,
     reuse_window: int | None = None,
     allow_reuse: bool = False,
+    source_mode: str = "auto",
     verify: bool = True,
     progress=None,
     max_calls_per_quota: int | None = None,
@@ -246,16 +247,24 @@ def fill_shortages(
             continue
         have = counts.get((quota.topic_id, quota.difficulty), 0)
         missing = quota.count - have
-        if missing <= 0:
-            continue
         stats = result.per_topic.setdefault(
             topic.name,
-            {"requested": 0, "generated": 0, "verified": 0, "needs_review": 0,
-             "rejected": 0, "duplicates": 0, "failed": 0},
+            {"target": quota.count, "available": have, "requested": 0, "generated": 0,
+             "verified": 0, "needs_review": 0, "rejected": 0, "duplicates": 0,
+             "failed": 0},
         )
-        evidence = _retrieve_evidence(topic, quota.difficulty, folders=folders) if use_evidence else []
-        if not evidence and use_web:
+        if missing <= 0:
+            continue
+        evidence: list[dict] = []
+        evidence_origin = ""
+        if source_mode in ("auto", "book"):
+            evidence = _retrieve_evidence(topic, quota.difficulty, folders=folders) if use_evidence else []
+            if evidence:
+                evidence_origin = "book"
+        if not evidence and source_mode in ("auto", "web") and (use_web or source_mode == "web"):
             evidence = _web_evidence(topic, quota.difficulty, progress)
+            if evidence:
+                evidence_origin = "web"
         calls = 0
         empty_streak = 0
         while missing > 0 and calls < call_limit:
@@ -292,7 +301,11 @@ def fill_shortages(
             for mcq in questions:
                 saved = save_question(
                     conn, mcq, topic_id=topic.id,
-                    source_type="Uploaded Book" if evidence else "AI-Generated (model knowledge)",
+                    source_type=(
+                        "Uploaded Book" if evidence_origin == "book"
+                        else "AI-Generated (web research)" if evidence_origin == "web"
+                        else "AI-Generated (model knowledge)"
+                    ),
                     source_reference=evidence[0]["source_reference"] if evidence else None,
                     verification_status="Needs Review",
                 )
