@@ -18,7 +18,7 @@ from fpsc.stui.common import open_db, table
 BANK_HEADERS = ["ID", "Section", "Topic", "Difficulty", "Status", "Question"]
 DUP_HEADERS = ["Question A", "Question B", "Similarity", "Classification"]
 TOPIC_HEADERS = ["Topic", "Target", "Available", "Requested", "Generated", "Verified",
-                 "Needs Review", "Rejected", "Duplicates", "Failed"]
+                 "Needs Review", "Rejected", "Duplicates", "Invalid", "Failed"]
 
 
 def _bank_summary() -> str:
@@ -93,7 +93,7 @@ def _build_question_bank(topic_choice: str, difficulty: str, per_topic: int) -> 
             table(
                 [[topic, s["target"], s["available"], s["requested"], s["generated"],
                   s["verified"], s["needs_review"], s["rejected"], s["duplicates"],
-                  s["failed"]]
+                  s["invalid"], s["failed"]]
                  for topic, s in sorted(result.per_topic.items())],
                 TOPIC_HEADERS, width="stretch",
             )

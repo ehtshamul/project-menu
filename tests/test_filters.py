@@ -127,6 +127,18 @@ def test_web_evidence_is_labelled(monkeypatch, tmp_path):
     assert row["source_type"] == "AI-Generated (web research)"
 
 
+def test_invalid_questions_are_counted(tmp_path):
+    conn = _conn(tmp_path)
+    result = generator.fill_shortages(
+        conn, FakeClient({"questions": [_question(difficulty="Easy")]}),
+        [Quota("professional", "classification", "Medium", 1)],
+        use_evidence=False, max_calls_per_quota=2,
+    )
+    stats = result.per_topic["Classification: Theory and Practice"]
+    assert stats["invalid"] == 2
+    assert stats["generated"] == 0
+
+
 def test_report_includes_satisfied_topics(tmp_path):
     conn = _conn(tmp_path)
     _insert_question(conn, "LIB-0001")

@@ -33,6 +33,7 @@ def generate_questions(
     count: int,
     evidence: list[dict] | None = None,
     evidence_required: bool = False,
+    dropped_out: list[str] | None = None,
 ) -> list[MCQ]:
     """Ask the model for MCQs and keep only schema-valid, on-quota questions."""
     system, user = generation_prompt(
@@ -85,6 +86,8 @@ def generate_questions(
             break
     if dropped:
         log.info("Dropped %d generated question(s): %s", len(dropped), "; ".join(dropped[:6]))
+    if dropped_out is not None:
+        dropped_out.extend(dropped)
     return accepted
 
 
@@ -251,7 +254,7 @@ def fill_shortages(
             topic.name,
             {"target": quota.count, "available": have, "requested": 0, "generated": 0,
              "verified": 0, "needs_review": 0, "rejected": 0, "duplicates": 0,
-             "failed": 0},
+             "invalid": 0, "failed": 0},
         )
         if missing <= 0:
             continue
@@ -273,12 +276,14 @@ def fill_shortages(
             stats["requested"] += batch
             result.requested += batch
             try:
+                reasons: list[str] = []
                 questions = generate_questions(
                     client, section=topic.section, topic_name=topic.name,
                     subtopics=list(topic.subtopics), difficulty=quota.difficulty,
                     count=batch, evidence=evidence or None,
-                    evidence_required=bool(evidence),
+                    evidence_required=bool(evidence), dropped_out=reasons,
                 )
+                stats["invalid"] += len(reasons)
             except Exception as exc:  # noqa: BLE001 - keep other topics going
                 result.failed += 1
                 stats["failed"] += 1
@@ -292,9 +297,10 @@ def fill_shortages(
                 break
             if not questions:
                 empty_streak += 1
+                batch_ceiling = max(1, batch_ceiling - 1)
                 if progress:
                     progress(f"{topic.name} / {quota.difficulty}: model returned no usable questions")
-                if empty_streak >= 2:
+                if empty_streak >= 3:
                     break
                 continue
             empty_streak = 0
