@@ -81,19 +81,28 @@ def verification_prompt(
     system = (
         "You are an independent examiner. Solve the MCQ yourself without seeing any answer "
         "key, then judge whether the question is sound. " + DATA_GUARD +
-        "\nRespond with JSON only."
+        "\nRespond with exactly ONE JSON object and nothing else."
     )
     option_lines = "\n".join(f"{key}. {text}" for key, text in sorted(options.items()))
+    has_evidence = bool(evidence)
+    evidence_rule = (
+        "If reference data supports the answer, quote the shortest passage that does.\n"
+        if has_evidence else
+        "No reference data was supplied: set evidence_supported=false, leave "
+        "evidence_quote empty, and the verdict must not be Verified.\n"
+    )
     user = (
         f"Topic: {topic_name}\n\nQuestion: {question}\n\nOptions:\n{option_lines}\n\n"
         + _reference_block(evidence or [])
         + "\n\nDecide: (1) your independent answer, (2) whether the question has exactly one "
         "defensible answer, (3) whether the reference data supports the answer, (4) whether "
         "the other options are clearly wrong or unsupported.\n"
-        "If reference data supports the answer, quote the shortest passage that does.\n"
-        'JSON: {"independent_answer": "A|B|C|D|Unsure", "agrees_with_key": true|false, '
+        + evidence_rule
+        + "Keep notes under 200 characters and the quote under 300 characters.\n"
+        "Return exactly one JSON object, no markdown and no second object:\n"
+        '{"independent_answer": "A|B|C|D|Unsure", "agrees_with_key": true|false, '
         '"evidence_supported": true|false, "alternatives_unsupported": true|false, '
         '"evidence_quote": "<short supporting quote or empty>", '
-        '"verdict": "Verified|Needs Review|Rejected", "notes": "..."}'
+        '"verdict": "Verified|Needs Review|Rejected", "notes": "<short reason>"}'
     )
     return system, user

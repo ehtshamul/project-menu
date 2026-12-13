@@ -55,6 +55,10 @@ class VerificationResult(BaseModel):
     verdict: Literal["Verified", "Needs Review", "Rejected"]
     evidence_quote: str = Field(default="", max_length=800)
     notes: str = Field(default="", max_length=1500)
+    # Diagnostics stored when the verifier itself failed (never set by the model).
+    error: str = Field(default="", max_length=1500)
+    raw_response: str = Field(default="", max_length=6000)
+    attempts: int = 0
 
 
 class GeneratedQuestion(MCQ):

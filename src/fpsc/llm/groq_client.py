@@ -31,8 +31,22 @@ NON_CHAT_HINTS = ("whisper", "tts", "guard", "embed", "orpheus")
 VERIFIER_MODEL_HINTS = ("qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b")
 
 
+def _schema_unsupported(exc: Exception) -> bool:
+    """True when the provider rejected structured output rather than rate-limiting."""
+    text = str(exc).lower()
+    return any(
+        hint in text
+        for hint in ("response_format", "json_schema", "structured output", "schema", "400")
+    )
+
+
 class LLMError(RuntimeError):
     """User-facing LLM failure (missing key, bad JSON, exhausted retries)."""
+
+    def __init__(self, message: str, *, raw: str = "", attempts: int = 0) -> None:
+        super().__init__(message)
+        self.raw = raw
+        self.attempts = attempts
 
 
 class GroqClient:
@@ -115,7 +129,8 @@ class GroqClient:
         return chain
 
     def _create(self, messages: list[dict], model: str, temperature: float,
-                max_tokens: int | None, json_mode: bool) -> str:
+                max_tokens: int | None, json_mode: bool,
+                json_schema: dict | None = None, schema_name: str = "response") -> str:
         llm = config.settings().get("llm") or {}
         ceiling = int(llm.get("max_output_tokens", 4096))
         if max_tokens and max_tokens > ceiling:
@@ -127,7 +142,14 @@ class GroqClient:
         }
         if max_tokens:
             kwargs["max_tokens"] = max_tokens
-        if json_mode:
+        if json_schema:
+            kwargs["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": schema_name, "strict": True, "schema": json_schema,
+                },
+            }
+        elif json_mode:
             kwargs["response_format"] = {"type": "json_object"}
 
         retries = int(llm.get("max_retries", 4))
@@ -178,33 +200,101 @@ class GroqClient:
 
     @staticmethod
     def parse_json(text: str) -> dict:
+        """Parse the reply, recovering the first complete JSON object.
+
+        Handles markdown fences, prose around the JSON, and several
+        concatenated objects (only the first complete one is accepted).
+        """
         cleaned = text.strip()
         cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.MULTILINE)
+        decoder = json.JSONDecoder()
         try:
             data = json.loads(cleaned)
         except json.JSONDecodeError:
-            # Recover the first JSON object from prose around it.
-            match = re.search(r"\{.*\}", cleaned, re.DOTALL)
-            if not match:
-                raise LLMError("Groq returned malformed JSON.")
-            try:
-                data = json.loads(match.group(0))
-            except json.JSONDecodeError as exc:
-                raise LLMError(f"Groq returned malformed JSON: {exc}") from exc
+            data = None
+            for match in re.finditer(r"[\[{]", cleaned):
+                try:
+                    candidate, _ = decoder.raw_decode(cleaned[match.start():])
+                except json.JSONDecodeError:
+                    continue
+                data = candidate
+                break
+            if data is None:
+                raise LLMError("Groq returned malformed JSON.", raw=text)
+        if isinstance(data, list):
+            # A bare list of questions is a common model shortcut.
+            return {"questions": data}
         if not isinstance(data, dict):
-            if isinstance(data, list):
-                # A bare list of questions is a common model shortcut.
-                return {"questions": data}
-            raise LLMError("Groq returned JSON that is not an object.")
+            raise LLMError("Groq returned JSON that is not an object.", raw=text)
         return data
 
     def complete_json(self, system: str, user: str, *, temperature: float | None = None,
-                      max_tokens: int | None = None, model: str | None = None) -> dict:
+                      max_tokens: int | None = None, model: str | None = None,
+                      schema: dict | None = None, schema_name: str = "response",
+                      response_model=None, repair_attempts: int | None = None) -> dict:
+        """Ask for JSON, validate it, and repair once if the model returns junk.
+
+        `schema` enables structured output (with an automatic fallback to plain
+        JSON mode for models that reject it); `response_model` is an optional
+        Pydantic class used to validate the parsed object before returning.
+        """
         llm = config.settings().get("llm") or {}
         temp = float(temperature if temperature is not None else llm.get("temperature", 0.4))
         chosen = model or self.resolve_model()
-        text = self._create(
-            [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            model=chosen, temperature=temp, max_tokens=max_tokens, json_mode=True,
+        if repair_attempts is None:
+            repair_attempts = int(llm.get("json_repair_attempts", 1))
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        raw = ""
+        last_error: Exception | None = None
+        attempts = 0
+        active_schema = schema
+        for attempt in range(repair_attempts + 1):
+            attempts = attempt + 1
+            try:
+                if attempt == 0:
+                    payload = messages
+                else:
+                    payload = messages + [
+                        {"role": "assistant", "content": raw[:6000] or "(empty reply)"},
+                        {"role": "user", "content": (
+                            "Your previous reply was not valid JSON for the required "
+                            "schema. Return ONLY the corrected JSON object - no prose, "
+                            "no markdown fences."
+                        )},
+                    ]
+                try:
+                    raw = self._create(
+                        payload, model=chosen,
+                        temperature=temp if attempt == 0 else 0.1,
+                        max_tokens=max_tokens, json_mode=True,
+                        json_schema=active_schema, schema_name=schema_name,
+                    )
+                except LLMError as exc:
+                    if active_schema and _schema_unsupported(exc):
+                        log.warning("Structured output rejected; falling back to JSON mode.")
+                        active_schema = None
+                        raw = self._create(
+                            payload, model=chosen,
+                            temperature=temp if attempt == 0 else 0.1,
+                            max_tokens=max_tokens, json_mode=True,
+                        )
+                    else:
+                        raise
+                data = self.parse_json(raw)
+                if response_model is not None:
+                    response_model.model_validate(data)
+                return data
+            except LLMError as exc:
+                last_error = exc
+            except ValueError as exc:  # includes pydantic ValidationError
+                last_error = exc
+            log.warning(
+                "JSON attempt %s/%s failed: %s", attempts, repair_attempts + 1, last_error
+            )
+        raise LLMError(
+            f"Groq returned invalid JSON after {attempts} attempt(s): {last_error}",
+            raw=raw, attempts=attempts,
         )
-        return self.parse_json(text)

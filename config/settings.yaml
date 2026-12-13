@@ -31,6 +31,10 @@ llm:
   # question and deployed models cap output at 4096 tokens.
   generation_batch_size: 4
   max_calls_per_quota: 6
+  # Verification answer budget (reasoning models count reasoning in this budget).
+  verification_max_tokens: 1500
+  # One repair round when the model returns invalid JSON.
+  json_repair_attempts: 1
   # Off by default: without retrieved evidence a question stays in Needs Review.
   verify_without_evidence: false
 

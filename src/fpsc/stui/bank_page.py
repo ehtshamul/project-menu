@@ -134,6 +134,7 @@ def _verify_pending(limit: int) -> None:
             return
         progress = st.progress(0.0, text="Verifying questions...")
         verified = rejected = review = errors = 0
+        error_details: list[str] = []
         for index, row in enumerate(rows, start=1):
             progress.progress(
                 (index - 1) / len(rows),
@@ -162,14 +163,22 @@ def _verify_pending(limit: int) -> None:
                     rejected += 1
                 else:
                     review += 1
+                if outcome.error:
+                    errors += 1
+                    error_details.append(f"{row['id']}: {outcome.error}")
             except Exception as exc:  # noqa: BLE001 - one failure must not stop the batch
                 errors += 1
+                error_details.append(f"{row['id']}: {exc}")
                 st.warning(f"{row['id']}: {exc}")
         progress.progress(1.0, text="Verification finished")
         st.success(
             f"Verified {verified}, rejected {rejected}, still needs review {review}, "
             f"errors {errors}."
         )
+        if error_details:
+            with st.expander(f"Verification error details ({len(error_details)})"):
+                for message in error_details[:50]:
+                    st.code(message)
     finally:
         conn.close()
 
