@@ -50,12 +50,26 @@ def test_normalized_duplicate(tmp_path):
 
 def test_token_similarity_duplicate(tmp_path):
     conn = _conn(tmp_path)
+    _insert(conn, "LIB-0001", "Which DDC class covers library and information science?",
+            {"A": "020 library science", "B": "300 social sciences",
+             "C": "500 natural sciences", "D": "900 history"})
+    match = dedupe.check_duplicate(
+        conn, "Which DDC class covers library information science?",
+        {"A": "020 library science", "B": "300 social sciences",
+         "C": "500 natural sciences", "D": "900 history"},
+    )
+    assert match and match.level == "token"
+    assert match.classification in {"similar_wording_review", "highly_similar_review"}
+
+
+def test_similar_wording_different_options_is_accepted(tmp_path):
+    conn = _conn(tmp_path)
     _insert(conn, "LIB-0001", "Which DDC class covers library and information science?")
     match = dedupe.check_duplicate(
         conn, "Which DDC class covers library information science?",
         {"A": "one", "B": "two", "C": "three", "D": "four"},
     )
-    assert match and match.level == "token"
+    assert match is None
 
 
 def test_unrelated_question_not_duplicate(tmp_path):
@@ -91,3 +105,17 @@ def test_backup_contains_db_and_config(tmp_path):
     finally:
         restored.close()
     assert count == 1
+
+
+def test_auto_backup_runs_once_per_day(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    _insert(conn, "LIB-0001", "Which DDC class covers library science?")
+    from fpsc.export import backup as backup_module
+
+    monkeypatch.setattr(
+        backup_module.config, "project_path",
+        lambda *parts: tmp_path.joinpath(*parts),
+    )
+    first = backup_module.auto_backup(conn)
+    assert first and first.exists()
+    assert backup_module.auto_backup(conn) is None

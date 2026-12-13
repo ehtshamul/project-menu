@@ -6,7 +6,7 @@ import streamlit as st
 
 from fpsc.analytics import stats
 from fpsc.export import exporter, pdf as pdf_exporter
-from fpsc.stui.common import open_db, table
+from fpsc.stui.common import open_db, table, user_id
 
 HISTORY_HEADERS = ["Exam", "Mode", "Difficulty", "Marks", "Obtained", "%", "Correct",
                    "Incorrect", "Unanswered", "Submitted", "State"]
@@ -15,7 +15,7 @@ HISTORY_HEADERS = ["Exam", "Mode", "Difficulty", "Marks", "Obtained", "%", "Corr
 def _history_rows() -> list[list]:
     conn = open_db()
     try:
-        rows = stats.exam_history(conn)
+        rows = stats.exam_history(conn, user_id=user_id())
     finally:
         conn.close()
     return [

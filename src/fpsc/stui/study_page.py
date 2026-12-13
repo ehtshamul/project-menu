@@ -13,7 +13,8 @@ from fpsc.rag import store
 from fpsc.stui.common import notice, open_db, table
 
 FLAGGED_HEADERS = ["Page", "Confidence", "Flags", "Preview"]
-ACTIONS = ["Rescan folder", "Run OCR", "Build chunks", "Index embeddings"]
+ACTIONS = ["Rescan folder", "Run OCR", "Build chunks", "Index missing chunks",
+           "Rebuild complete index"]
 
 
 def _study_overview() -> str:
@@ -22,15 +23,18 @@ def _study_overview() -> str:
         rows = conn.execute(
             "SELECT status, COUNT(*) AS n FROM document_pages GROUP BY status"
         ).fetchall()
-        chunks = conn.execute("SELECT COUNT(*) AS n FROM chunks").fetchone()["n"]
-        try:
-            vectors = store.count()
-        except Exception as exc:  # noqa: BLE001
-            vectors = f"error ({exc})"
+        status = pipeline.index_status(conn)
     finally:
         conn.close()
-    status = " · ".join(f"{r['status']}: {r['n']}" for r in rows) or "no pages yet"
-    return f"**Pages:** {status}  \n**Chunks:** {chunks} · **Vectors:** {vectors}"
+    pages = " · ".join(f"{r['status']}: {r['n']}" for r in rows) or "no pages yet"
+    missing = status["missing"] if status["missing"] is not None else "unknown"
+    return (
+        f"**Pages:** {pages}  \n"
+        f"**Chunks:** {status['chunks']} · **Indexed vectors:** {status['indexed']} · "
+        f"**Missing:** {missing}  \n"
+        f"**Last successful indexing:** {status['last_success'] or 'never'}  \n"
+        f"**Last indexing error:** {status['last_error'] or 'none'}"
+    )
 
 
 def _run_action(action: str, limit: int | None) -> None:
@@ -46,6 +50,8 @@ def _run_action(action: str, limit: int | None) -> None:
                 pipeline.run_ocr(conn, limit=batch, progress=lambda m: status.info(str(m)))
             elif action == "Build chunks":
                 pipeline.build_chunks(conn, progress=lambda m: status.info(str(m)))
+            elif action == "Rebuild complete index":
+                pipeline.rebuild_index(conn, progress=lambda m: status.info(str(m)))
             else:
                 pipeline.index_chunks(conn, limit=batch, progress=lambda m: status.info(str(m)))
         st.success("Done.")

@@ -25,13 +25,23 @@ def collection():
     )
 
 
+def user_collection(user_id: int):
+    """One collection per user: hard isolation for personal documents."""
+    return _client().get_or_create_collection(
+        f"fpsc_user_{int(user_id)}", embedding_function=embedding_function()
+    )
+
+
 def count() -> int:
     return collection().count()
 
 
 def upsert_chunks(rows: list[dict], batch_size: int = 64) -> int:
     """rows: {id, text, metadata}"""
-    col = collection()
+    return upsert_into(collection(), rows, batch_size)
+
+
+def upsert_into(col, rows: list[dict], batch_size: int = 64) -> int:
     total = 0
     for start in range(0, len(rows), batch_size):
         batch = rows[start:start + batch_size]

@@ -9,9 +9,14 @@ import streamlit as st
 from fpsc import config, db
 from fpsc.stui import (
     analytics_page,
+    auth_page,
     bank_page,
+    chat_page,
+    documents_page,
     exam_page,
     history_page,
+    learning_page,
+    practice_page,
     settings_page,
     study_page,
 )
@@ -19,6 +24,10 @@ from fpsc.stui.common import open_db
 
 PAGES = {
     "Mock Test": exam_page.render,
+    "Learning Modes": learning_page.render,
+    "Practice Questions": practice_page.render,
+    "Chat with Documents": chat_page.render,
+    "My Documents": documents_page.render,
     "Previous Examinations": history_page.render,
     "Performance Analytics": analytics_page.render,
     "Question Bank": bank_page.render,
@@ -61,12 +70,21 @@ def _bootstrap_db() -> None:
         topic_map = config.topic_map()
         if topic_map:
             db.import_topic_map(conn, topic_map)
+        try:
+            from fpsc.export import backup
+
+            backup.auto_backup(conn)
+        except Exception:  # noqa: BLE001 - a backup failure must not block the app
+            pass
     finally:
         conn.close()
     st.session_state["db_ready"] = True
 
 
 def main() -> None:
+    from fpsc.logging_setup import configure_logging
+
+    configure_logging()
     st.set_page_config(
         page_title="FPSC Library Assistant",
         page_icon="📚",
@@ -75,15 +93,24 @@ def main() -> None:
     )
     st.markdown(f"<style>{CUSTOM_CSS}</style>", unsafe_allow_html=True)
     _bootstrap_db()
+    if not auth_page.render():
+        return
+    user = st.session_state["user"]
+    pages = dict(PAGES)
+    if user["role"] != "admin":
+        pages.pop("Study Material", None)
 
     with st.sidebar:
         st.title("📚 FPSC Library Assistant")
-        st.caption("Practice mock tests · English 20 + Professional 80")
-        page = st.radio("Navigate", list(PAGES), label_visibility="collapsed")
+        st.caption(f"Signed in as **{user['username']}** ({user['role']})")
+        page = st.radio("Navigate", list(pages), label_visibility="collapsed")
+        if st.button("Sign out", width="stretch"):
+            auth_page.sign_out()
+            st.rerun()
         st.divider()
         st.caption(
             "Practice questions only - not official FPSC past papers. "
             "Your data stays on this machine."
         )
 
-    PAGES[page]()
+    pages[page]()

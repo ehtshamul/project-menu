@@ -43,17 +43,19 @@ SEARCH_PROVIDER=tavily
 SEARCH_API_KEY=...
 IMAGES_DIR=D:\FPSC\Images-by-Topic
 TESSERACT_CMD=C:\Program Files\Tesseract-OCR\tesseract.exe
+SECRET_KEY=
 ```
 
-Never commit `.env`; it is already in `.gitignore`.
+`SECRET_KEY` encrypts users' custom API keys. Leave it empty and a local key is created at
+`data/.secret_key` (never committed). Never commit `.env`; it is already in `.gitignore`.
 
-## 5. Prepare the study material
+## 5. Prepare the study material (admin)
 
-1. Open the app and go to **Study Material**.
+1. Run the app (step 6), create the first account (admin), then go to **Study Material**.
 2. Click **Rescan folder** to register the scans.
 3. Click **Run OCR** with a batch limit (or leave it blank for all pages). The first full
    pass over ~3,000 pages takes a while; results are cached and the run is resumable.
-4. Click **Build chunks**, then **Index embeddings**.
+4. Click **Build chunks**, then **Index missing chunks**.
 
 Or from the command line:
 
@@ -64,14 +66,14 @@ $env:PYTHONPATH="src"
 
 ## 6. Run the app
 
-Double-click `run_app.bat`, or:
-
 ```powershell
-$env:PYTHONPATH="src"
-.\.venv\Scripts\python.exe app.py
+cd D:\FPSC
+.\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-The app opens at `http://127.0.0.1:7860` and is not shared publicly.
+The app opens at `http://127.0.0.1:8501` and is not shared publicly. The first account you
+create is the administrator; every later account has its own private documents, tests and
+chats.
 
 ## 7. Run the tests
 

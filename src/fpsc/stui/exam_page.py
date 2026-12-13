@@ -5,17 +5,20 @@ from __future__ import annotations
 import streamlit as st
 
 from fpsc import config, syllabus
+from fpsc.auth import users
 from fpsc.exam import ai_review, evaluator, session as exam_session, templates
 from fpsc.export import pdf as pdf_exporter
 from fpsc.generation.assembly import assemble_exam
-from fpsc.llm.groq_client import GroqClient
+from fpsc.llm import access
 from fpsc.stui.common import (
     flash,
     format_seconds,
+    job_owner,
     nav_markdown,
     open_db,
     show_flash,
     table,
+    user_id,
 )
 from fpsc.ui import jobs
 
@@ -42,6 +45,7 @@ def _defaults() -> None:
     st.session_state.setdefault("q_topics", [])
     st.session_state.setdefault("q_folders", [])
     st.session_state.setdefault("q_allow_reuse", False)
+    st.session_state.setdefault("q_bank_scope_label", "All my questions + shared FPSC bank")
 
 
 def _mode_changed() -> None:
@@ -50,20 +54,31 @@ def _mode_changed() -> None:
     st.session_state["q_duration"] = DEFAULT_DURATION[mode]
 
 
+def _uid() -> int:
+    uid = user_id()
+    if uid is None:
+        st.error("Please sign in first.")
+        st.stop()
+    return uid
+
+
 def _generation_worker(mode, difficulty, count, duration, statuses, use_web, topic_ids, folders,
-                       allow_reuse):
+                       allow_reuse, uid, bank_scope="all"):
     def work(progress):
         conn = open_db()
         try:
-            client = GroqClient() if config.groq_api_key() else None
+            client, source = access.client_for(conn, uid)
+            progress(f"Using the {'custom' if source == 'custom' else 'default'} API key...")
             progress("Computing the blueprint...")
             result = assemble_exam(
                 conn, client, mode=mode, difficulty=difficulty,
                 question_count=count, duration_minutes=duration,
-                statuses=statuses, generate_if_missing=client is not None,
+                statuses=statuses, generate_if_missing=True,
                 use_web=use_web, professional_topics=topic_ids, folders=folders,
                 allow_reuse=allow_reuse,
                 progress=progress,
+                user_id=uid,
+                bank_scope=bank_scope,
             )
             if not result.exam_id:
                 detail = ""
@@ -83,20 +98,24 @@ def _generation_worker(mode, difficulty, count, duration, statuses, use_web, top
 
 @st.fragment(run_every=2)
 def _job_poller() -> None:
-    job = jobs.current()
+    owner = job_owner()
+    job = jobs.current(owner)
     if job is None:
         return
     if job.status == "running":
         st.info(f"⏳ {job.message}")
+        if st.button("Cancel generation", key="cancel-generation"):
+            jobs.request_cancel(owner)
+            st.rerun()
         return
     if job.status == "error":
         st.error(job.message)
         if st.button("Dismiss"):
-            jobs.consume()
+            jobs.consume(owner)
             st.rerun(scope="app")
         return
     exam_id = job.exam_id
-    jobs.consume()
+    jobs.consume(owner)
     if exam_id:
         st.session_state["exam_id"] = exam_id
         st.session_state["q_index"] = 0
@@ -129,10 +148,10 @@ def _timer(exam_id: str) -> None:
     st.markdown(f"⏱ **{format_seconds(remaining)}** remaining")
 
 
-def _render_unfinished() -> None:
+def _render_unfinished(uid: int) -> None:
     conn = open_db()
     try:
-        exams = exam_session.unfinished_exams(conn)
+        exams = exam_session.unfinished_exams(conn, uid)
     finally:
         conn.close()
     if not exams:
@@ -159,10 +178,10 @@ def _render_unfinished() -> None:
                 st.rerun()
 
 
-def _render_saved_tests() -> None:
+def _render_saved_tests(uid: int) -> None:
     conn = open_db()
     try:
-        saved = templates.list_templates(conn)
+        saved = templates.list_templates(conn, uid)
     finally:
         conn.close()
     if not saved:
@@ -177,7 +196,7 @@ def _render_saved_tests() -> None:
             if start_col.button("Start", key=f"start-{template['id']}", width="stretch"):
                 conn = open_db()
                 try:
-                    new_exam = templates.clone_template_to_exam(conn, template["id"])
+                    new_exam = templates.clone_template_to_exam(conn, template["id"], uid)
                 finally:
                     conn.close()
                 st.session_state["exam_id"] = new_exam
@@ -194,6 +213,7 @@ def _render_saved_tests() -> None:
 
 
 def _render_generator() -> None:
+    uid = _uid()
     st.radio("Test type", list(MODE_LABELS), horizontal=True, key="mode_label", on_change=_mode_changed)
     st.radio("Difficulty", ["Mixed", "Easy", "Medium", "Hard"], horizontal=True, key="q_difficulty")
 
@@ -221,6 +241,12 @@ def _render_generator() -> None:
         _folder_choices(),
         key="q_folders",
     )
+    from fpsc.generation.availability import SCOPE_LABELS
+
+    st.selectbox(
+        "Question source", list(SCOPE_LABELS), key="q_bank_scope_label",
+        help="Which questions may be used for this mock test.",
+    )
     st.checkbox(
         "Allow reuse of old questions if the bank is too small",
         key="q_allow_reuse",
@@ -229,7 +255,7 @@ def _render_generator() -> None:
 
     generate_col, resume_col = st.columns([3, 1])
     if generate_col.button("Generate New Mock Test", type="primary", width="stretch"):
-        if jobs.is_running():
+        if jobs.is_running(job_owner()):
             st.warning("A generation job is already running - wait for it to finish.")
         else:
             mode = MODE_LABELS.get(st.session_state["mode_label"], "complete")
@@ -247,13 +273,15 @@ def _render_generator() -> None:
                 statuses, bool(st.session_state["q_use_web"]), topic_ids,
                 st.session_state["q_folders"] or None,
                 bool(st.session_state["q_allow_reuse"]),
+                user_id(),
+                SCOPE_LABELS[st.session_state["q_bank_scope_label"]],
             )
-            jobs.start(worker)
+            jobs.start(worker, owner=job_owner())
             st.rerun()
     if resume_col.button("Resume unfinished test", width="stretch"):
         conn = open_db()
         try:
-            exam_id = exam_session.latest_in_progress(conn)
+            exam_id = exam_session.latest_in_progress(conn, uid)
         finally:
             conn.close()
         if exam_id:
@@ -264,8 +292,8 @@ def _render_generator() -> None:
         else:
             st.info("No unfinished test to resume.")
 
-    _render_unfinished()
-    _render_saved_tests()
+    _render_unfinished(uid)
+    _render_saved_tests(uid)
 
 
 def _render_exam() -> None:
@@ -276,6 +304,10 @@ def _render_exam() -> None:
         items = exam_session.exam_questions(conn, exam_id)
     finally:
         conn.close()
+    if row and row["user_id"] not in (None, _uid()):
+        st.error("This test belongs to another account.")
+        st.session_state["exam_id"] = None
+        st.stop()
     if not row or not items:
         st.session_state["exam_id"] = None
         st.rerun()
@@ -377,18 +409,17 @@ def _render_exam() -> None:
 
 
 def _run_ai_review(exam_id: str) -> None:
-    if not config.groq_api_key():
-        st.error("GROQ_API_KEY is not set. Add it to .env (or Streamlit secrets) and restart.")
-        return
     conn = open_db()
     placeholder = st.empty()
     try:
+        client, _ = access.client_for(conn, _uid())
         if not ai_review.wrong_items(conn, exam_id):
             st.info("No mistakes to explain - every question was answered correctly.")
             return
         with st.spinner("Writing teacher's notes..."):
             outcome = ai_review.build_review(
-                conn, exam_id, progress=lambda message: placeholder.info(message)
+                conn, exam_id, client=client,
+                progress=lambda message: placeholder.info(message),
             )
         if outcome["saved"]:
             flash("ok", f"Teacher's notes written for {outcome['saved']} question(s).")
@@ -422,6 +453,11 @@ def _render_results() -> None:
     exam_id = st.session_state["exam_id"]
     conn = open_db()
     try:
+        owner = exam_session.exam_row(conn, exam_id)
+        if owner and owner["user_id"] not in (None, _uid()):
+            st.error("This test belongs to another account.")
+            st.session_state["exam_id"] = None
+            st.stop()
         result = evaluator.stored_result(conn, exam_id) or {}
         items = exam_session.exam_questions(conn, exam_id)
         feedback = ai_review.feedback_markdown(conn, exam_id)
@@ -481,7 +517,9 @@ def _render_results() -> None:
     if save_col.button("Save this test", width="stretch"):
         conn = open_db()
         try:
-            template_id = templates.save_exam_as_template(conn, exam_id, template_title)
+            template_id = templates.save_exam_as_template(
+                conn, exam_id, template_title, user_id=_uid()
+            )
         finally:
             conn.close()
         st.success(
@@ -540,5 +578,5 @@ def render() -> None:
         return
 
     _render_generator()
-    if jobs.current() is not None:
+    if jobs.current(job_owner()) is not None:
         _job_poller()

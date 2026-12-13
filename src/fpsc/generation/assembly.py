@@ -29,19 +29,28 @@ def _recent_exam_ids(conn, window: int) -> list[str]:
 
 
 def _excluded_ids(conn, window: int | None) -> set[str]:
-    """Question ids already used. window=None excludes every previously used question."""
+    """Question ids already used or reserved. window=None excludes everything."""
+    used: set[str] = set()
     if window is None:
-        rows = conn.execute("SELECT DISTINCT question_id FROM question_usage").fetchall()
-        return {row["question_id"] for row in rows}
-    exams = _recent_exam_ids(conn, window)
-    if not exams:
-        return set()
-    placeholders = ",".join("?" for _ in exams)
-    rows = conn.execute(
-        f"SELECT DISTINCT question_id FROM question_usage WHERE exam_id IN ({placeholders})",
-        exams,
-    ).fetchall()
-    return {row["question_id"] for row in rows}
+        used = {
+            row["question_id"]
+            for row in conn.execute("SELECT DISTINCT question_id FROM question_usage")
+        }
+    else:
+        exams = _recent_exam_ids(conn, window)
+        if exams:
+            placeholders = ",".join("?" for _ in exams)
+            used = {
+                row["question_id"]
+                for row in conn.execute(
+                    f"SELECT DISTINCT question_id FROM question_usage "
+                    f"WHERE exam_id IN ({placeholders})", exams,
+                )
+            }
+    reserved = {
+        row["question_id"] for row in conn.execute("SELECT question_id FROM question_reservations")
+    }
+    return used | reserved
 
 
 def _balanced_take(pool: list[dict], count: int, folder_tally: dict[str, int]) -> list[dict]:
@@ -82,10 +91,15 @@ def select_for_quotas(
     reuse_window: int | None = None,
     allow_reuse: bool = False,
     rng: random.Random | None = None,
+    user_id: int | None = None,
+    bank_scope: str = "all",
 ) -> tuple[list[dict], dict[str, int]]:
+    from fpsc.generation.availability import scope_clause
+
     rng = rng or random.Random()
     excluded = _excluded_ids(conn, reuse_window)
     placeholders = ",".join("?" for _ in statuses)
+    scope_sql, scope_params = scope_clause(bank_scope, user_id)
     selected: list[dict] = []
     shortages: dict[str, int] = {}
     used: set[str] = set()
@@ -95,8 +109,9 @@ def select_for_quotas(
         rows = conn.execute(
             f"SELECT id, correct_answer, options_json, question, source_folder FROM questions "
             f"WHERE verification_status IN ({placeholders}) AND topic_id=? AND difficulty=? "
+            f"AND {scope_sql} "
             f"ORDER BY usage_count ASC, COALESCE(last_used_at,'') ASC, RANDOM()",
-            (*statuses, quota.topic_id, quota.difficulty),
+            (*statuses, quota.topic_id, quota.difficulty, *scope_params),
         ).fetchall()
         fresh = [
             dict(row) for row in rows
@@ -123,6 +138,7 @@ def select_for_quotas(
 
 
 def _record_usage(conn, exam_id: str, question_ids: list[str]) -> None:
+    """Kept for maintenance scripts; exams record usage on start in session.py."""
     conn.executemany(
         "INSERT INTO question_usage(question_id, exam_id, used_at) VALUES(?,?,?)",
         [(qid, exam_id, db.now_iso()) for qid in question_ids],
@@ -152,6 +168,8 @@ def assemble_exam(
     allow_reuse: bool = False,
     progress=None,
     rng: random.Random | None = None,
+    user_id: int | None = None,
+    bank_scope: str = "all",
 ) -> AssemblyResult:
     rng = rng or random.Random()
     quotas = build_quotas(
@@ -163,27 +181,45 @@ def assemble_exam(
     if client is not None and generate_if_missing:
         progress_state = generator.fill_shortages(
             conn, client, quotas, statuses=statuses, use_web=use_web,
-            folders=folders, progress=progress,
+            allow_reuse=allow_reuse, folders=folders, progress=progress,
+            user_id=user_id, bank_scope=bank_scope,
         )
         generated = progress_state.generated
         errors = progress_state.errors
 
-    selected, shortages = select_for_quotas(
-        conn, quotas, statuses=statuses, reuse_window=reuse_window,
-        allow_reuse=allow_reuse, rng=rng,
-    )
-    if not selected:
+    exam_id = None
+    selected: list[dict] = []
+    shortages: dict[str, int] = {}
+    last_error: Exception | None = None
+    for _ in range(3):  # retry if a concurrent exam reserved a question first
+        selected, shortages = select_for_quotas(
+            conn, quotas, statuses=statuses, reuse_window=reuse_window,
+            allow_reuse=allow_reuse, rng=rng, user_id=user_id, bank_scope=bank_scope,
+        )
+        if not selected:
+            break
+        try:
+            exam_id = session.create_exam(
+                conn, selected, mode=mode, difficulty=difficulty,
+                duration_minutes=duration_minutes, marks_per_question=marks_per_question,
+                rng=rng, config_json={"statuses": list(statuses), "shortages": shortages},
+                user_id=user_id,
+            )
+            break
+        except Exception as exc:  # noqa: BLE001 - reservation conflict or other DB error
+            last_error = exc
+    if exam_id is None:
+        if not selected:
+            return AssemblyResult(
+                shortages=shortages, generated=generated,
+                message="No fresh questions are available for this configuration.",
+                errors=errors,
+            )
         return AssemblyResult(
             shortages=shortages, generated=generated,
-            message="No fresh questions are available for this configuration.",
-            errors=errors,
+            message=f"Could not reserve the selected questions ({last_error}). Try again.",
+            errors=errors + [str(last_error)[:200]],
         )
-    exam_id = session.create_exam(
-        conn, selected, mode=mode, difficulty=difficulty,
-        duration_minutes=duration_minutes, marks_per_question=marks_per_question,
-        rng=rng, config_json={"statuses": list(statuses), "shortages": shortages},
-    )
-    _record_usage(conn, exam_id, [q["id"] for q in selected])
     message = f"Exam created with {len(selected)} questions."
     if shortages:
         message += f" Short of the full blueprint in {len(shortages)} topic(s)."

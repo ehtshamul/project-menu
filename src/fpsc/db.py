@@ -17,6 +17,46 @@ CREATE TABLE IF NOT EXISTS meta (
   value TEXT
 );
 
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'user',
+  groq_api_key_encrypted TEXT,
+  key_source TEXT NOT NULL DEFAULT 'default',
+  trial_requests_used INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_login_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS documents (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  title TEXT NOT NULL,
+  original_name TEXT,
+  mime TEXT,
+  stored_path TEXT,
+  file_hash TEXT,
+  size_bytes INTEGER,
+  pages INTEGER NOT NULL DEFAULT 0,
+  chunks INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'uploaded',
+  error TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS document_topics (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  document_id TEXT REFERENCES documents(id) ON DELETE CASCADE,
+  topic TEXT NOT NULL,
+  page_start INTEGER,
+  page_end INTEGER,
+  source TEXT NOT NULL DEFAULT 'heuristic',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(document_id, topic)
+);
+
 CREATE TABLE IF NOT EXISTS topics (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -78,6 +118,7 @@ CREATE TABLE IF NOT EXISTS questions (
   source_reference TEXT,
   source_folder TEXT,
   source_book TEXT,
+  user_id INTEGER,
   verification_status TEXT NOT NULL DEFAULT 'Needs Review',
   verification_json TEXT,
   content_hash TEXT UNIQUE,
@@ -140,6 +181,14 @@ CREATE TABLE IF NOT EXISTS question_usage (
   used_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS question_reservations (
+  question_id TEXT PRIMARY KEY REFERENCES questions(id),
+  exam_id TEXT NOT NULL REFERENCES mock_exams(id),
+  reserved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_reservations_exam ON question_reservations(exam_id);
+
 CREATE TABLE IF NOT EXISTS ai_feedback (
   exam_id TEXT REFERENCES mock_exams(id) ON DELETE CASCADE,
   question_id TEXT REFERENCES questions(id),
@@ -167,6 +216,73 @@ CREATE TABLE IF NOT EXISTS exam_template_questions (
   order_index INTEGER NOT NULL,
   option_order_json TEXT NOT NULL,
   PRIMARY KEY (template_id, question_id)
+);
+
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  title TEXT,
+  mode TEXT NOT NULL DEFAULT 'chat',
+  document_ids_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL,
+  citations_json TEXT,
+  meta_json TEXT,
+  model TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS learning_gaps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  topic TEXT NOT NULL,
+  misses INTEGER NOT NULL DEFAULT 1,
+  last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(user_id, topic)
+);
+
+CREATE TABLE IF NOT EXISTS practice_items (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  document_id TEXT,
+  topic TEXT,
+  question_type TEXT NOT NULL,
+  difficulty TEXT,
+  prompt TEXT NOT NULL,
+  options_json TEXT,
+  answer_key TEXT,
+  model_answer TEXT,
+  rubric_json TEXT,
+  source_reference TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS practice_attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id TEXT REFERENCES practice_items(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  answer_text TEXT,
+  verdict TEXT,
+  score INTEGER,
+  feedback TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  rating TEXT NOT NULL,
+  comment TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS topic_map (
@@ -236,6 +352,56 @@ def _migrate(conn: sqlite3.Connection) -> None:
                 "UPDATE questions SET source_folder=?, source_book=? WHERE id=?",
                 (folder, book, row["id"]),
             )
+    if "user_id" not in question_columns:
+        conn.execute("ALTER TABLE questions ADD COLUMN user_id INTEGER")
+
+    exam_columns = {row["name"] for row in conn.execute("PRAGMA table_info(mock_exams)")}
+    if "user_id" not in exam_columns:
+        conn.execute("ALTER TABLE mock_exams ADD COLUMN user_id INTEGER")
+    template_columns = {row["name"] for row in conn.execute("PRAGMA table_info(exam_templates)")}
+    if "user_id" not in template_columns:
+        conn.execute("ALTER TABLE exam_templates ADD COLUMN user_id INTEGER")
+    page_columns = {row["name"] for row in conn.execute("PRAGMA table_info(document_pages)")}
+    if "document_id" not in page_columns:
+        conn.execute("ALTER TABLE document_pages ADD COLUMN document_id TEXT")
+    conversation_columns = {row["name"] for row in conn.execute("PRAGMA table_info(conversations)")}
+    if "mode" not in conversation_columns:
+        conn.execute("ALTER TABLE conversations ADD COLUMN mode TEXT NOT NULL DEFAULT 'chat'")
+    message_columns = {row["name"] for row in conn.execute("PRAGMA table_info(messages)")}
+    if "meta_json" not in message_columns:
+        conn.execute("ALTER TABLE messages ADD COLUMN meta_json TEXT")
+
+    # One-time backfill: active exams hold reservations. Resumable exams are never
+    # released automatically; conflicting historical records are recorded for review.
+    done = conn.execute(
+        "SELECT value FROM meta WHERE key='reservations_backfilled'"
+    ).fetchone()
+    if not done:
+        conflicts: list[str] = []
+        rows = conn.execute(
+            "SELECT eq.exam_id, eq.question_id FROM exam_questions eq "
+            "JOIN mock_exams e ON e.id=eq.exam_id "
+            "WHERE e.status IN ('ready','in_progress') ORDER BY e.created_at, eq.exam_id"
+        ).fetchall()
+        for row in rows:
+            try:
+                conn.execute(
+                    "INSERT INTO question_reservations(question_id, exam_id) VALUES(?,?)",
+                    (row["question_id"], row["exam_id"]),
+                )
+            except sqlite3.IntegrityError:
+                conflicts.append(f"{row['exam_id']}:{row['question_id']}")
+        legacy = conn.execute(
+            "SELECT DISTINCT exam_id FROM question_usage u JOIN mock_exams e ON e.id=u.exam_id "
+            "WHERE e.status IN ('ready','in_progress')"
+        ).fetchall()
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('reservations_backfilled', ?)",
+            (json.dumps({
+                "reservation_conflicts": conflicts,
+                "legacy_usage_exams": [r["exam_id"] for r in legacy],
+            }),),
+        )
     conn.commit()
 
 

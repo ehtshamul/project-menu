@@ -12,6 +12,29 @@ def open_db():
     return db.connect()
 
 
+def current_user() -> dict | None:
+    return st.session_state.get("user")
+
+
+def user_id() -> int | None:
+    user = current_user()
+    return user.get("id") if user else None
+
+
+def require_user() -> dict:
+    user = current_user()
+    if not user:
+        st.error("Please sign in first.")
+        st.stop()
+    return user
+
+
+def job_owner() -> str:
+    """Per-user key for background job state."""
+    uid = user_id()
+    return f"user-{uid}" if uid is not None else "default"
+
+
 def format_seconds(total: int) -> str:
     total = max(0, int(total))
     hours, rem = divmod(total, 3600)

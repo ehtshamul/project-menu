@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -273,12 +274,55 @@ def index_chunks(conn, *, limit: int | None = None, progress=None) -> IngestStat
             },
         })
     for start in range(0, len(payload), 64):
-        stats.indexed += store.upsert_chunks(payload[start:start + 64])
+        batch = payload[start:start + 64]
+        try:
+            stats.indexed += store.upsert_chunks(batch)
+        except Exception as exc:  # noqa: BLE001 - retry a failed batch once
+            if progress:
+                progress(f"Batch failed ({exc}); retrying...")
+            time.sleep(2)
+            stats.indexed += store.upsert_chunks(batch)
         if progress and start % 640 == 0:
             progress(f"Indexed {stats.indexed}/{len(payload)} chunk(s)...")
+    db.set_meta(conn, "last_index_success", db.now_iso())
+    db.set_meta(conn, "last_index_error", "")
     if progress:
         progress(f"Indexed {stats.indexed} chunk(s).")
     return stats
+
+
+def index_status(conn) -> dict:
+    """Counts for the indexing dashboard."""
+    from fpsc.rag import store
+
+    chunks = conn.execute("SELECT COUNT(*) AS n FROM chunks").fetchone()["n"]
+    try:
+        indexed = store.count()
+        error = None
+    except Exception as exc:  # noqa: BLE001 - the vector store may be unavailable
+        indexed = None
+        error = str(exc)
+    return {
+        "chunks": chunks,
+        "indexed": indexed,
+        "missing": max(0, chunks - indexed) if indexed is not None else None,
+        "last_success": db.get_meta(conn, "last_index_success"),
+        "last_error": db.get_meta(conn, "last_index_error") or error,
+    }
+
+
+def rebuild_index(conn, progress=None) -> dict:
+    """Back up first, then rebuild the whole vector index from stored chunks."""
+    from fpsc.export import backup
+    from fpsc.rag import store
+
+    backup_path = backup.create_backup(conn)
+    if progress:
+        progress(f"Database backup created: {backup_path}")
+    store.reset()
+    build_chunks(conn, progress)
+    index_chunks(conn, progress)
+    return index_status(conn)
 
 
 def main(argv: list[str] | None = None) -> int:

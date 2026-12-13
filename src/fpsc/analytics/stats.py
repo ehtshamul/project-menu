@@ -6,21 +6,31 @@ import json
 from collections import defaultdict
 
 
-def exam_history(conn, limit: int = 50) -> list[dict]:
-    rows = conn.execute(
+def exam_history(conn, limit: int = 50, user_id: int | None = None) -> list[dict]:
+    query = (
         "SELECT e.id, e.mode, e.difficulty, e.total_marks, e.created_at, e.submitted_at, "
         "r.obtained_marks, r.percentage, r.correct, r.incorrect, r.unanswered "
         "FROM mock_exams e LEFT JOIN results r ON r.exam_id=e.id "
-        "WHERE e.status='submitted' ORDER BY e.submitted_at DESC LIMIT ?",
-        (limit,),
-    ).fetchall()
+        "WHERE e.status='submitted'"
+    )
+    params: list = []
+    if user_id is not None:
+        query += " AND e.user_id=?"
+        params.append(user_id)
+    rows = conn.execute(query + " ORDER BY e.submitted_at DESC LIMIT ?", (*params, limit)).fetchall()
     return [dict(row) for row in rows]
 
 
-def topic_accuracy(conn) -> list[dict]:
-    rows = conn.execute(
-        "SELECT topic_breakdown_json FROM results WHERE topic_breakdown_json IS NOT NULL"
-    ).fetchall()
+def topic_accuracy(conn, user_id: int | None = None) -> list[dict]:
+    query = (
+        "SELECT r.topic_breakdown_json FROM results r "
+        "JOIN mock_exams e ON e.id=r.exam_id WHERE r.topic_breakdown_json IS NOT NULL"
+    )
+    params: tuple = ()
+    if user_id is not None:
+        query += " AND e.user_id=?"
+        params = (user_id,)
+    rows = conn.execute(query, params).fetchall()
     totals: dict[str, dict] = defaultdict(lambda: {"total": 0, "correct": 0, "incorrect": 0, "unanswered": 0})
     for row in rows:
         breakdown = json.loads(row["topic_breakdown_json"] or "{}")
@@ -39,8 +49,8 @@ def topic_accuracy(conn) -> list[dict]:
     )
 
 
-def overall_summary(conn) -> dict:
-    history = exam_history(conn)
+def overall_summary(conn, user_id: int | None = None) -> dict:
+    history = exam_history(conn, user_id=user_id)
     if not history:
         return {"exams": 0}
     percentages = [h["percentage"] or 0 for h in history]
@@ -72,8 +82,8 @@ def _folders_for_topic(topic_name: str) -> list[str]:
     ]
 
 
-def study_recommendations(conn, limit: int = 5) -> list[str]:
-    weak = topic_accuracy(conn)
+def study_recommendations(conn, limit: int = 5, user_id: int | None = None) -> list[str]:
+    weak = topic_accuracy(conn, user_id)
     recommendations = []
     for item in weak:
         if item["accuracy"] is None or item["accuracy"] >= 60 or item["total"] < 2:

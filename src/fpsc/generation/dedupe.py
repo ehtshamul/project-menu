@@ -46,10 +46,46 @@ class DuplicateMatch:
     question_id: str
     level: str  # exact | normalized | token
     score: float
+    classification: str = ""
+
+
+def classify_similarity(score: float, threshold: float) -> str:
+    """Map a similarity score to a review category."""
+    if score >= 0.95:
+        return "highly_similar_review"
+    if score >= threshold:
+        return "similar_wording_review"
+    return "different_concept"
+
+
+def _same_concept(candidate, new_options: dict[str, str]) -> bool | None:
+    """If the option sets share nothing, the questions likely test different concepts."""
+    import json
+
+    if not new_options:
+        return None
+    try:
+        old_options = json.loads(candidate["options_json"] or "{}")
+    except ValueError:
+        return None
+    if not old_options:
+        return None
+    new_sets = [token_set(text) for text in new_options.values()]
+    old_sets = [token_set(text) for text in old_options.values()]
+    scores = [jaccard(a, b) for a in new_sets for b in old_sets if a and b]
+    if not scores:
+        return None
+    return max(scores) >= 0.2
 
 
 def check_duplicate(conn, question: str, options: dict[str, str],
-                    *, token_threshold: float = 0.85) -> DuplicateMatch | None:
+                    *, token_threshold: float | None = None) -> DuplicateMatch | None:
+    if token_threshold is None:
+        from fpsc import config
+
+        token_threshold = float(
+            (config.settings().get("dedupe") or {}).get("token_threshold", 0.85)
+        )
     exact = content_hash(question, options)
     normalized = normalized_question_hash(question)
     row = conn.execute(
@@ -62,10 +98,21 @@ def check_duplicate(conn, question: str, options: dict[str, str],
 
     new_tokens = token_set(question)
     best: DuplicateMatch | None = None
-    for candidate in conn.execute("SELECT id, question FROM questions"):
+    for candidate in conn.execute(
+        "SELECT id, question, correct_answer, options_json FROM questions"
+    ):
         score = jaccard(new_tokens, token_set(candidate["question"]))
-        if score >= token_threshold and (best is None or score > best.score):
-            best = DuplicateMatch(candidate["id"], "token", round(score, 3))
+        if score < token_threshold:
+            continue
+        same = _same_concept(candidate, options)
+        if same is False:
+            # Similar wording but a clearly different answer: keep the question.
+            continue
+        classification = classify_similarity(score, token_threshold)
+        if classification == "different_concept":
+            continue
+        if best is None or score > best.score:
+            best = DuplicateMatch(candidate["id"], "token", round(score, 3), classification)
     return best
 
 

@@ -32,25 +32,36 @@ def create_exam(
     marks_per_question: int = 1,
     rng: random.Random | None = None,
     config_json: dict | None = None,
+    user_id: int | None = None,
 ) -> str:
     rng = rng or random.Random()
     exam_id = "EXAM-" + _now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
-    conn.execute(
-        "INSERT INTO mock_exams(id, mode, difficulty, duration_minutes, total_marks, "
-        "marks_per_question, config_json) VALUES(?,?,?,?,?,?,?)",
-        (
-            exam_id, mode, difficulty, duration_minutes,
-            len(questions) * marks_per_question, marks_per_question,
-            json.dumps(config_json or {}),
-        ),
-    )
     records = build_exam_order(questions, rng)
-    conn.executemany(
-        "INSERT INTO exam_questions(exam_id, question_id, order_index, option_order_json) "
-        "VALUES(?,?,?,?)",
-        [(exam_id, r["question_id"], r["order_index"], json.dumps(r["option_order"])) for r in records],
-    )
-    conn.commit()
+    try:
+        conn.execute(
+            "INSERT INTO mock_exams(id, mode, difficulty, duration_minutes, total_marks, "
+            "marks_per_question, config_json, user_id) VALUES(?,?,?,?,?,?,?,?)",
+            (
+                exam_id, mode, difficulty, duration_minutes,
+                len(questions) * marks_per_question, marks_per_question,
+                json.dumps(config_json or {}), user_id,
+            ),
+        )
+        conn.executemany(
+            "INSERT INTO exam_questions(exam_id, question_id, order_index, option_order_json) "
+            "VALUES(?,?,?,?)",
+            [(exam_id, r["question_id"], r["order_index"], json.dumps(r["option_order"]))
+             for r in records],
+        )
+        # Reserve the paper's questions atomically (one active reservation per question).
+        conn.executemany(
+            "INSERT INTO question_reservations(question_id, exam_id) VALUES(?,?)",
+            [(r["question_id"], exam_id) for r in records],
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     return exam_id
 
 
@@ -65,6 +76,60 @@ def start_exam(conn, exam_id: str) -> None:
 
 def exam_row(conn, exam_id: str):
     return conn.execute("SELECT * FROM mock_exams WHERE id=?", (exam_id,)).fetchone()
+
+
+def record_exam_usage(conn, exam_id: str) -> None:
+    """Convert an exam's reservations into completed usage (called on submission)."""
+    ids = [
+        row["question_id"]
+        for row in conn.execute(
+            "SELECT question_id FROM question_reservations WHERE exam_id=?", (exam_id,)
+        )
+    ]
+    if not ids:
+        # Legacy exam that recorded usage at start instead of reserving.
+        ids = [
+            row["question_id"]
+            for row in conn.execute(
+                "SELECT question_id FROM question_usage WHERE exam_id=?", (exam_id,)
+            )
+        ]
+        return
+    existing = {
+        row["question_id"]
+        for row in conn.execute(
+            "SELECT question_id FROM question_usage WHERE exam_id=?", (exam_id,)
+        )
+    }
+    stamp = db.now_iso()
+    conn.executemany(
+        "INSERT INTO question_usage(question_id, exam_id, used_at) VALUES(?,?,?)",
+        [(qid, exam_id, stamp) for qid in ids if qid not in existing],
+    )
+    conn.executemany(
+        "UPDATE questions SET usage_count=usage_count+1, last_used_at=? WHERE id=?",
+        [(stamp, qid) for qid in ids if qid not in existing],
+    )
+    conn.execute("DELETE FROM question_reservations WHERE exam_id=?", (exam_id,))
+    conn.commit()
+
+
+def release_exam_usage(conn, exam_id: str) -> None:
+    """Return an abandoned test's reserved and recorded questions to the pool."""
+    conn.execute("DELETE FROM question_reservations WHERE exam_id=?", (exam_id,))
+    ids = [
+        row["question_id"]
+        for row in conn.execute(
+            "SELECT question_id FROM question_usage WHERE exam_id=?", (exam_id,)
+        )
+    ]
+    if ids:
+        conn.execute("DELETE FROM question_usage WHERE exam_id=?", (exam_id,))
+        conn.executemany(
+            "UPDATE questions SET usage_count=MAX(0, usage_count-1) WHERE id=?",
+            [(qid,) for qid in ids],
+        )
+    conn.commit()
 
 
 def remaining_seconds(conn, exam_id: str) -> int:
@@ -84,7 +149,8 @@ def save_answer(conn, exam_id: str, question_id: str, selected: str | None) -> b
     if not row or row["status"] not in ("ready", "in_progress"):
         return False
     if row["status"] == "ready":
-        # The timer starts with the first answer, not when the test is opened.
+        # The timer starts with the first answer; the paper's questions stay
+        # reserved until the test is submitted (or abandoned).
         conn.execute(
             "UPDATE mock_exams SET status='in_progress', started_at=? WHERE id=?",
             (db.now_iso(), exam_id),
@@ -149,24 +215,30 @@ def nav_status(conn, exam_id: str) -> list[dict]:
     ]
 
 
-def latest_in_progress(conn) -> str | None:
-    row = conn.execute(
-        "SELECT id FROM mock_exams WHERE status IN ('ready','in_progress') "
-        "ORDER BY created_at DESC LIMIT 1"
-    ).fetchone()
+def latest_in_progress(conn, user_id: int | None = None) -> str | None:
+    query = "SELECT id FROM mock_exams WHERE status IN ('ready','in_progress')"
+    params: tuple = ()
+    if user_id is not None:
+        query += " AND user_id=?"
+        params = (user_id,)
+    row = conn.execute(query + " ORDER BY created_at DESC LIMIT 1", params).fetchone()
     return row["id"] if row else None
 
 
-def unfinished_exams(conn) -> list[dict]:
+def unfinished_exams(conn, user_id: int | None = None) -> list[dict]:
     """Every test the user started or generated but did not submit."""
-    rows = conn.execute(
+    query = (
         "SELECT e.id, e.mode, e.status, e.created_at, e.started_at, e.total_marks, "
         "(SELECT COUNT(*) FROM exam_questions eq WHERE eq.exam_id=e.id) AS total, "
         "(SELECT COUNT(*) FROM user_answers ua WHERE ua.exam_id=e.id "
         " AND ua.selected_answer IS NOT NULL) AS answered "
-        "FROM mock_exams e WHERE e.status IN ('ready','in_progress') "
-        "ORDER BY e.created_at DESC"
-    ).fetchall()
+        "FROM mock_exams e WHERE e.status IN ('ready','in_progress')"
+    )
+    params: tuple = ()
+    if user_id is not None:
+        query += " AND e.user_id=?"
+        params = (user_id,)
+    rows = conn.execute(query + " ORDER BY e.created_at DESC", params).fetchall()
     return [dict(row) for row in rows]
 
 
@@ -176,6 +248,7 @@ def abandon_exam(conn, exam_id: str) -> None:
         (exam_id,),
     )
     conn.commit()
+    release_exam_usage(conn, exam_id)
 
 
 def submit_exam(conn, exam_id: str):
@@ -192,6 +265,7 @@ def submit_exam(conn, exam_id: str):
         (db.now_iso(), exam_id),
     )
     conn.commit()
+    record_exam_usage(conn, exam_id)
     return evaluator.evaluate(conn, exam_id)
 
 

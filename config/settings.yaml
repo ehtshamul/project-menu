@@ -7,6 +7,29 @@ app:
   port: 7860
   share: false
 
+access:
+  # AI actions a new user may run with the backend key before supplying their own.
+  trial_requests: 5
+  note: "After the trial, users must add their own Groq API key in Settings."
+
+uploads:
+  max_file_mb: 100
+  max_pages: 500
+  allowed_extensions: [".pdf", ".jpg", ".jpeg", ".png", ".txt"]
+
+chat:
+  max_answer_tokens: 3600
+  history_height: 620
+  # Vector distance cutoff (squared L2 on normalised embeddings, range 0-4):
+  # below this the chunk counts as relevant, above it the chat falls back to a
+  # clearly-labelled general explanation instead of citing unrelated pages.
+  max_distance: 1.2
+
+dedupe:
+  # Token-similarity cutoff for rejecting near-duplicate questions (0-1).
+  # Lower it to accept more similar questions, raise it to be stricter.
+  token_threshold: 0.85
+
 paths:
   data_dir: "data"
   db_path: "data/fpsc.db"

@@ -5,7 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from fpsc.analytics import stats
-from fpsc.stui.common import open_db, table
+from fpsc.stui.common import open_db, table, user_id
 
 ACCURACY_HEADERS = ["Topic", "Total", "Correct", "Incorrect", "Unanswered", "Accuracy"]
 
@@ -14,9 +14,10 @@ def render() -> None:
     st.title("Performance Analytics")
     conn = open_db()
     try:
-        summary = stats.overall_summary(conn)
-        accuracy = stats.topic_accuracy(conn)
-        recommendations = stats.study_recommendations(conn)
+        uid = user_id()
+        summary = stats.overall_summary(conn, uid)
+        accuracy = stats.topic_accuracy(conn, uid)
+        recommendations = stats.study_recommendations(conn, user_id=uid)
     finally:
         conn.close()
 

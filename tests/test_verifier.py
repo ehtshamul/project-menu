@@ -80,3 +80,31 @@ def test_verified_with_evidence_quote():
         _mcq(), "Classification", evidence=_EVIDENCE,
     )
     assert result.verdict == "Verified"
+
+
+class SequenceClient:
+    def __init__(self, responses):
+        self.responses = responses
+        self.calls = 0
+
+    def complete_json(self, system, user, **kwargs):
+        response = self.responses[min(self.calls, len(self.responses) - 1)]
+        self.calls += 1
+        return response
+
+
+def test_quote_mismatch_is_retried_once():
+    wrong_quote = _response(evidence_quote="a passage that is not in the text")
+    right_quote = _response(evidence_quote="020 is the DDC class for Library Science.")
+    client = SequenceClient([wrong_quote, right_quote])
+    result = verifier.verify_question(client, _mcq(), "Classification", evidence=_EVIDENCE)
+    assert result.verdict == "Verified"
+    assert client.calls == 2
+
+
+def test_quote_mismatch_downgrades_after_retry():
+    wrong_quote = _response(evidence_quote="a passage that is not in the text")
+    client = SequenceClient([wrong_quote, wrong_quote])
+    result = verifier.verify_question(client, _mcq(), "Classification", evidence=_EVIDENCE)
+    assert result.verdict == "Needs Review"
+    assert client.calls == 2

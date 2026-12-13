@@ -39,6 +39,7 @@ class GroqClient:
     def __init__(self, api_key: str | None = None, model: str | None = None) -> None:
         self.api_key = (api_key or config.groq_api_key()).strip()
         self.model = model
+        self.last_finish_reason: str | None = None
         self._client = None
 
     # -- connection ---------------------------------------------------------
@@ -136,6 +137,7 @@ class GroqClient:
         chain: list[str] | None = None
         attempts = 0
         max_attempts = retries + 1
+        retried_json = False
         while attempts < max_attempts:
             attempts += 1
             try:
@@ -143,7 +145,9 @@ class GroqClient:
                 if current != model:
                     # Keep using the model that worked for the rest of the session.
                     self.model = current
-                return response.choices[0].message.content or ""
+                choice = response.choices[0]
+                self.last_finish_reason = getattr(choice, "finish_reason", None)
+                return choice.message.content or ""
             except Exception as exc:  # noqa: BLE001 - classify below
                 last_error = exc
                 name = type(exc).__name__
@@ -152,6 +156,14 @@ class GroqClient:
                     "InternalServerError", "APIStatusError",
                 }
                 status = getattr(exc, "status_code", None)
+                if status == 400 and "json_validate_failed" in str(exc) and not retried_json:
+                    # Often transient: the model's reasoning used up the output budget.
+                    retried_json = True
+                    max_attempts += 1
+                    if "max_tokens" in kwargs:
+                        kwargs["max_tokens"] = min(ceiling, kwargs["max_tokens"] + 800)
+                    log.warning("Invalid JSON from the model; retrying once with a larger budget")
+                    continue
                 if not retryable or status == 400 or attempts == max_attempts:
                     break
                 if "tokens per day" in str(exc):
@@ -197,3 +209,23 @@ class GroqClient:
             model=chosen, temperature=temp, max_tokens=max_tokens, json_mode=True,
         )
         return self.parse_json(text)
+
+    def complete_chat(self, messages: list[dict], *, temperature: float | None = None,
+                      max_tokens: int | None = None, model: str | None = None) -> str:
+        """Plain chat completion (no JSON mode) returning the assistant text."""
+        llm = config.settings().get("llm") or {}
+        temp = float(
+            temperature if temperature is not None
+            else llm.get("chat_temperature", 0.3)
+        )
+        chosen = model or self.resolve_model()
+        text = self._create(
+            messages, model=chosen, temperature=temp,
+            max_tokens=max_tokens or 1200, json_mode=False,
+        )
+        if self.last_finish_reason == "length":
+            text = text.rstrip() + (
+                "\n\n_(The answer was cut off by the model's length limit - "
+                "ask a follow-up to continue.)_"
+            )
+        return text

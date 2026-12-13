@@ -64,8 +64,9 @@ def test_timer_starts_only_after_first_answer(tmp_path):
 def test_unfinished_tests_are_listed_and_can_be_abandoned(tmp_path):
     conn = _conn(tmp_path)
     _insert(conn, "LIB-0001")
+    _insert(conn, "LIB-0002")
     first = _exam(conn, ["LIB-0001"])
-    second = _exam(conn, ["LIB-0001"])
+    second = _exam(conn, ["LIB-0002"])
     items = session.exam_questions(conn, first)
     session.save_answer(conn, first, items[0]["question_id"], "A")
 
@@ -163,6 +164,7 @@ def test_template_save_clone_and_delete(tmp_path):
     assert listed[0]["title"] == "Weekly mock"
     assert listed[0]["questions"] == 2
 
+    session.abandon_exam(conn, exam_id)  # the source attempt held the questions
     clone_id = templates.clone_template_to_exam(conn, template_id)
     original = conn.execute(
         "SELECT question_id, order_index, option_order_json FROM exam_questions "
@@ -177,3 +179,64 @@ def test_template_save_clone_and_delete(tmp_path):
 
     templates.delete_template(conn, template_id)
     assert templates.list_templates(conn) == []
+
+
+def test_questions_reserved_at_creation_and_used_on_submit(tmp_path):
+    conn = _conn(tmp_path)
+    _insert(conn, "LIB-0001")
+    _insert(conn, "LIB-0002")
+    exam_id = _exam(conn, ["LIB-0001", "LIB-0002"])
+    # reserved immediately, but not "used"
+    assert conn.execute("SELECT COUNT(*) FROM question_reservations").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM question_usage").fetchone()[0] == 0
+    item = session.exam_questions(conn, exam_id)[0]
+    session.save_answer(conn, exam_id, item["question_id"], "A")  # starts the timer only
+    assert conn.execute("SELECT COUNT(*) FROM question_usage").fetchone()[0] == 0
+    session.submit_exam(conn, exam_id)
+    assert conn.execute("SELECT COUNT(*) FROM question_usage").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM question_reservations").fetchone()[0] == 0
+
+
+def test_abandoned_exam_releases_reservations(tmp_path):
+    conn = _conn(tmp_path)
+    _insert(conn, "LIB-0001")
+    exam_id = _exam(conn, ["LIB-0001"])
+    assert conn.execute("SELECT COUNT(*) FROM question_reservations").fetchone()[0] == 1
+    session.abandon_exam(conn, exam_id)
+    assert conn.execute("SELECT COUNT(*) FROM question_reservations").fetchone()[0] == 0
+    assert conn.execute("SELECT usage_count FROM questions WHERE id='LIB-0001'").fetchone()[0] == 0
+
+
+def test_same_question_cannot_be_reserved_twice(tmp_path):
+    import sqlite3
+
+    conn = _conn(tmp_path)
+    _insert(conn, "LIB-0001")
+    _exam(conn, ["LIB-0001"])
+    try:
+        _exam(conn, ["LIB-0001"])
+    except sqlite3.IntegrityError:
+        pass
+    else:
+        raise AssertionError("a second exam reserved an already reserved question")
+    # the failed attempt was rolled back completely
+    assert conn.execute("SELECT COUNT(*) FROM mock_exams").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM question_reservations").fetchone()[0] == 1
+
+
+def test_bank_counts_match_selectable_pool(tmp_path):
+    from fpsc.generation.generator import bank_counts
+
+    conn = _conn(tmp_path)
+    for i in range(3):
+        _insert(conn, f"LIB-{i:04d}")
+    conn.execute("INSERT INTO mock_exams(id, mode) VALUES('EXAM-X', 'professional')")
+    conn.execute(
+        "INSERT INTO question_usage(question_id, exam_id, used_at) "
+        "VALUES('LIB-0000', 'EXAM-X', '2026-01-01')"
+    )
+    conn.commit()
+    assert bank_counts(conn, ("Needs Review",))[("classification", "Medium")] == 3
+    assert bank_counts(
+        conn, ("Needs Review",), exclude_used=True
+    )[("classification", "Medium")] == 2

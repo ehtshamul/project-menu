@@ -57,3 +57,21 @@ def test_only_one_job_runs_at_a_time():
     assert _wait(lambda: jobs.current().status != "running")
     assert jobs.current().exam_id == "EXAM-A"
     jobs.consume()
+
+
+def test_jobs_are_isolated_per_owner():
+    jobs.consume("a")
+    jobs.consume("b")
+
+    def slow(progress):
+        time.sleep(0.2)
+        return {"message": "a done", "status": "done"}
+
+    job_a = jobs.start(slow, owner="a")
+    job_b = jobs.start(lambda progress: {"message": "b done", "status": "done"}, owner="b")
+    assert job_a.job_id != job_b.job_id
+    assert _wait(lambda: jobs.current("b") and jobs.current("b").status == "done")
+    assert jobs.current("a").status == "running"
+    assert _wait(lambda: jobs.current("a").status == "done")
+    jobs.consume("a")
+    jobs.consume("b")

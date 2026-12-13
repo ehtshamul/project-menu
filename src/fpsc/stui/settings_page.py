@@ -1,4 +1,4 @@
-"""Settings overview plus export and backup actions."""
+"""Settings overview plus account, export and backup actions."""
 
 from __future__ import annotations
 
@@ -7,8 +7,103 @@ from pathlib import Path
 import streamlit as st
 
 from fpsc import config
+from fpsc.auth import users
 from fpsc.export import backup, exporter
-from fpsc.stui.common import open_db
+from fpsc.stui.common import current_user, open_db
+
+
+def _account_section() -> None:
+    user = current_user()
+    if not user:
+        return
+    conn = open_db()
+    try:
+        record = users.get_user(conn, user["id"])
+        remaining = users.trial_remaining(conn, user["id"])
+    finally:
+        conn.close()
+    if not record:
+        return
+
+    st.markdown("### Account")
+    cols = st.columns(3)
+    cols[0].metric("User", record.username)
+    cols[1].metric("Role", record.role)
+    cols[2].metric("Free trial requests left", remaining)
+
+    with st.expander("AI API key", expanded=False):
+        st.caption(
+            "The default API is provided by the app owner and is limited to the free trial. "
+            "After that, add your own Groq API key - it is stored encrypted and never shown again."
+        )
+        source_labels = {"default": "Default API (trial)", "custom": "My own API key"}
+        source = st.radio(
+            "Which API to use", list(source_labels.values()),
+            index=0 if record.key_source == "default" else 1,
+            horizontal=True, key="key_source_choice",
+        )
+        chosen = "default" if source == source_labels["default"] else "custom"
+        if chosen != record.key_source:
+            if chosen == "custom" and not record.has_custom_key:
+                st.warning("Save your own key below before switching.")
+            else:
+                conn = open_db()
+                try:
+                    users.set_key_source(conn, record.id, chosen)
+                finally:
+                    conn.close()
+                st.rerun()
+        if chosen == "custom":
+            saved = "a key is saved" if record.has_custom_key else "no key saved"
+            st.caption(f"Custom key: {saved}.")
+            new_key = st.text_input("Groq API key", type="password", placeholder="gsk_...")
+            save_col, remove_col = st.columns(2)
+            if save_col.button("Save key", disabled=not new_key.strip()):
+                conn = open_db()
+                try:
+                    users.set_api_key(conn, record.id, new_key)
+                finally:
+                    conn.close()
+                st.success("Key saved (encrypted).")
+                st.rerun()
+            if remove_col.button("Remove key", disabled=not record.has_custom_key):
+                conn = open_db()
+                try:
+                    users.clear_api_key(conn, record.id)
+                finally:
+                    conn.close()
+                st.warning("Key removed - the default API (trial) will be used.")
+                st.rerun()
+        else:
+            st.caption(
+                "Using the app owner's default API - no key needed. "
+                f"{remaining} trial request(s) left."
+            )
+            if record.has_custom_key and st.button("Remove saved key"):
+                conn = open_db()
+                try:
+                    users.clear_api_key(conn, record.id)
+                finally:
+                    conn.close()
+                st.warning("Saved key removed.")
+                st.rerun()
+
+    with st.expander("Change password", expanded=False):
+        old = st.text_input("Current password", type="password", key="pw_old")
+        new = st.text_input("New password", type="password", key="pw_new")
+        if st.button("Update password", key="pw_update"):
+            conn = open_db()
+            try:
+                changed = users.change_password(conn, record.id, old, new)
+            except users.AuthError as exc:
+                st.error(str(exc))
+                return
+            finally:
+                conn.close()
+            if changed:
+                st.success("Password updated.")
+            else:
+                st.error("Current password is wrong.")
 
 
 def _settings_markdown() -> str:
@@ -72,6 +167,7 @@ def _run_export(kind: str) -> tuple[Path, str] | None:
 
 def render() -> None:
     st.title("Settings")
+    _account_section()
     st.markdown(_settings_markdown())
 
     st.markdown("### Export and backup")
